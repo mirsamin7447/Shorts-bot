@@ -303,7 +303,7 @@ def render_scene(i: int, scene: dict, cast: dict) -> Path:
         f"crop={VIDEO_W}:{VIDEO_H}:x='(iw-ow)*({a}+({b}-{a})*t/{length:.2f})':y='(ih-oh)/2',"
         "eq=contrast=1.14:saturation=1.12:gamma=0.97:brightness=-0.03,unsharp=5:5:0.8:5:5:0.0,"
         "colorbalance=rs=-0.03:gs=0.00:bs=0.08:rh=0.02:bh=-0.04,"
-        "vignette=angle=PI/3.5,setsar=1,"
+        "vignette=angle=PI/3.5,setsar=1,fps=30,"
         f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize={VIDEO_W // 30}:"
         "fontcolor=white@0.6:x=(w-text_w)/2:y=100,"
         + caption_filters(i, scene["text"], length)
@@ -354,7 +354,7 @@ def finish(src: Path, dst: Path) -> None:
         "[vo]aformat=channel_layouts=stereo[vos];"
         "[vos][duck][boom]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=9[aout];"
-        "[0:v]null[vout]"
+        "[0:v]fps=30,format=yuv420p[vout]"
     )
     total_kbps = int(MAX_BYTES * 8 / dur / 1000)
     for share in (1.0, 0.85, 0.7, 0.55):
@@ -364,7 +364,8 @@ def finish(src: Path, dst: Path) -> None:
              "-f", "lavfi", "-i", f"aevalsrc={PAD}:s=44100:d={dur:.2f}",
              "-f", "lavfi", "-i", f"aevalsrc={BOOM}:s=44100:d=2",
              "-filter_complex", audio_graph, "-map", "[vout]", "-map", "[aout]",
-             "-c:v", "libx264", "-preset", "slow", "-b:v", f"{vk}k",
+             "-c:v", "libx264", "-preset", "slow", "-b:v", f"{vk}k", "-g", "60", "-bf", "2",
+             "-fps_mode", "cfr",
              "-maxrate", f"{int(vk * 1.25)}k", "-bufsize", f"{vk * 2}k",
              "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", "30",
              "-c:a", "aac", "-b:a", "80k", "-ar", "44100",
