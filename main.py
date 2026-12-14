@@ -16,29 +16,32 @@ from pathlib import Path
 
 import requests
 
-from voice import make_voice
+from voice import GEMINI_VOICE_POOL, make_voice
 
 # ---- Settings you can change ----
-NICHE = "short fictional stories about the universe: stars, black holes, planets and the unknown"
+NICHE = "calm, neutral, factual short videos about the universe: stars, planets, galaxies and black holes"
+SERIES_ON = False  # True runs the fictional episode series; False makes factual reels
 CHANNEL = "COSMIC BITES"  # small watermark shown at the top of every video
 MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"]  # tried in order
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FORMATS = [  # a random one is picked for the evening slot so videos don't feel repetitive
-    "a story told from a spaceship crew's point of view that ends on a cliffhanger",
-    "a lone astronaut or space probe discovers something strange in deep space, with a twist ending",
-    "a cosmic story told by a star or planet as it lives out billions of years",
-    "a calm narrator describes the far future of the universe and ends on an awe-inspiring twist",
-    "episode 1 of a 3-part space mystery that ends with 'Part 2 next'",
+    "a fact about how big something in the universe is, compared to everyday things",
+    "a fact about how a star or planet changes over time",
+    "a fact about how we know something about distant space",
+    "a fact about the far future of the universe",
+    "a fact about a common misconception about space, corrected",
 ]
 # Each scheduled run uses a different format, so the channel mixes video types.
-# Keys are UTC hours of the cron times in post.yml: 02:30 (8 am IST), 11:30 (5 pm IST), 14:00 (7:30 pm IST).
+# Keys are UTC hours of the cron times in post.yml: 02:30 (8 am IST) and 14:00 (7:30 pm IST).
 SLOT_FORMATS = {
-    2: "cold-open micro-story about a star or planet: a one-line hook, three beats, then a twist",
-    11: "choose-your-ending space story: tell the setup, then the last scene asks viewers to comment A or B for what happens",
+    2: "one clear fact about a star or planet, explained step by step",
     14: None,  # evening slot uses the rotating FORMATS above
 }
+# Narrator voice per upload time: the 8 am IST video is female, the 7:30 pm IST video is male.
+# Keys are UTC hours of the cron times in post.yml. Other hours (manual runs) use the male voice.
+NARRATOR_BY_SLOT = {2: "female", 14: "narrator"}  # "female" = Kore, "narrator" = Charon (male)
 # Hashtags: every video gets 2-3 tags about its own story, plus these general ones.
-GENERAL_HASHTAGS = ["space", "universe", "sciencefiction"]
+GENERAL_HASHTAGS = ["space", "universe", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
 VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit. Use 1080, 1920 on a paid Make plan.
 MAX_BYTES = 4_700_000  # Make.com's free plan accepts files up to 5 MB
@@ -92,7 +95,7 @@ def build_hashtags(script: dict) -> list:
 
 def series_position(history: list):
     """Returns (episode number, last episode summary, bible) while the series runs, else None."""
-    if not SERIES_BIBLE.exists():
+    if not SERIES_ON or not SERIES_BIBLE.exists():
         return None
     bible = json.loads(SERIES_BIBLE.read_text(encoding="utf-8"))
     done = [h for h in history if "episode" in h]
@@ -138,34 +141,37 @@ def generate_script(history: list) -> dict:
         assert 5 <= len(data["scenes"]) <= 14, "unexpected scene count"
         data["episode"] = n
         return data
-    used = [h["topic"] for h in history[-60:]]
     raw = ask_ai(
-        f"You write awe-inspiring, cinematic YouTube Shorts for a channel about {NICHE}.\n"
+        f"You write calm, neutral, factual YouTube Shorts for a channel about {NICHE}.\n"
         f"Format for this video: {fmt}\n"
         f"Pick a fresh, original story. Do NOT reuse these topics: {used}\n\n"
         "Length: 30-40 seconds when read at a steady pace, about 75-100 spoken words in total.\n"
-        "Style: a calm, wondrous narrator. Short sentences. Build wonder and tension, then one sharp twist. "
-        "Speak directly to the viewer using 'you'.\n"
+        "Style: a calm, neutral narrator with a steady, measured tone. No hype, no exaggerated "
+        "adjectives, no dramatic music cues in the words. Short, clear sentences.\n"
+        "Language: plain everyday words that anyone can understand, as if explaining to a 12-year-old. "
+        "Avoid jargon. If a technical word is needed, explain it in the same sentence in simple words, "
+        "for example 'a neutron star, the tiny, super-dense leftover of a dead star'.\n"
         "Structure:\n"
-        "1. HOOK (first scene, max 9 words): a short, bold statement that makes the viewer "
-        "need to know more. Never start with 'Did you know', 'Imagine' or 'Welcome'.\n"
-        "2. BUILD: 4-7 scenes. Each adds one more astonishing detail, with a real number or scale where possible.\n"
+        "1. OPENING (first scene, max 14 words): start with 'Do you know' or 'Let's find out why', "
+        "then ask the topic as a plain question, for example 'Do you know why the Moon is slowly moving away?' "
+        "Never start with 'Imagine' or 'Welcome'.\n"
+        "2. EXPLANATION: 4-7 scenes. Each gives one verified fact with a real number or scale, "
+        "explained in simple words.\n"
         "CHARACTERS: the story can have up to 3 characters who speak in their own scenes. "
         "Use speaker 'narrator' for narration. Use 'female', 'male_brit', 'young', 'old' or 'gruff' "
         "for a character's spoken lines, and keep the same speaker for the same character.\n"
-        "3. TWIST: the last story beat changes what the viewer thought was happening.\n"
-        "4. ENDING: either a cliffhanger, or a question that asks viewers to comment their choice "
-        "(for example 'Comment A if you open the door, B if you run'). Do not say follow or subscribe.\n"
-        "Rules: this is fiction, so never present invented events as real facts. Keep the science in the story accurate. "
-        "Simple words anyone can follow. Each scene is 4-9 words, written the way a narrator speaks.\n\n"
+        "3. CLOSE: one sentence that sums up the fact, with no hype. Do not say follow or subscribe.\n"
+        "Rules: state only facts you are confident are accurate, and never invent numbers. "
+        "No characters, no dialogue, no fiction. Simple words anyone can follow. "
+        "Each scene is 4-9 words, written the way a narrator speaks.\n\n"
         "Return ONLY JSON with keys:\n"
         '"topic" (short story name), "title" (bold and curiosity-driven, under 55 chars), '
-        '"description" (2 sentences describing the story, and saying it is a fictional story), '
+        '"description" (2 sentences stating the fact plainly), '
         '"tags" (6-8 keywords, no # symbol), '
-        '"hashtags" (2-3 hashtags about this exact story, single words or short phrases, '
-        'no # symbol, e.g. "lighthousemystery", "nightstory"),\n'
-        '"scenes": list of 6-12 objects {"speaker": one speaker role from the rules above, "text": words spoken in this scene, '
-        '"visual": 2-3 word stock-video search that matches the mood, such as "milky way timelapse", '
+        '"hashtags" (2-3 hashtags about this exact topic, single words or short phrases, '
+        'no # symbol, e.g. "neutronstars", "blackholes"),\n'
+        '"scenes": list of 4-8 objects {"speaker": "narrator", "text": words spoken in this scene, '
+        '"visual": 2-3 word stock-video search that shows the fact, such as "milky way timelapse", '
         '"black hole", "nebula", "space station", "meteor shower", "galaxy", "earth from space", '
         '"visual_alt": one simple backup word such as "galaxy"}.'
     )
@@ -173,6 +179,29 @@ def generate_script(history: list) -> dict:
     data = json.loads(raw)
     assert 5 <= len(data["scenes"]) <= 14, "unexpected scene count"
     return data
+
+
+CAST_PINS = {"narrator": "Charon", "female": "Kore"}  # optional fixed voices; other speakers get random voices
+
+
+def build_cast(script: dict, history: list) -> dict:
+    """Give each speaker a Gemini voice. Speakers keep the same voice across episodes of a series."""
+    cast = {}
+    for h in reversed(history):
+        if "cast" in h:
+            cast = dict(h["cast"])
+            break
+    speakers = sorted({s.get("speaker", "narrator") for s in script["scenes"]})
+    pool = [v for v in GEMINI_VOICE_POOL if v not in cast.values()]
+    random.shuffle(pool)
+    for sp in speakers:
+        if sp not in cast:
+            pinned = CAST_PINS.get(sp)
+            if pinned and pinned not in cast.values():
+                cast[sp] = pinned
+            elif pool:
+                cast[sp] = pool.pop()
+    return cast
 
 
 def duration(path: Path) -> float:
@@ -253,10 +282,11 @@ def caption_filters(i: int, text: str, length: float) -> str:
     return ",".join(parts)
 
 
-def render_scene(i: int, scene: dict) -> Path:
+def render_scene(i: int, scene: dict, cast: dict) -> Path:
     audio, clip, out = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
 
-    make_voice(scene["text"], audio, scene.get("speaker", "narrator"))
+    speaker = scene.get("speaker", "narrator")
+    make_voice(scene["text"], audio, speaker, cast.get(speaker))
     length = duration(audio) + 0.2
 
     queries = [scene["visual"], scene.get("visual_alt") or scene["visual"].split()[-1],
@@ -353,9 +383,16 @@ def main() -> None:
         print("Using script file:", script_file)
     else:
         script = generate_script(history)
+    if not SERIES_ON:  # factual reels: one narrator, with the voice chosen by upload time
+        role = NARRATOR_BY_SLOT.get(datetime.now(timezone.utc).hour, "narrator")
+        for s in script["scenes"]:
+            s["speaker"] = role
+        print("Narrator voice role:", role)
     print("Topic:", script["topic"])
 
-    parts = [render_scene(i, s) for i, s in enumerate(script["scenes"])]
+    cast = build_cast(script, history)
+    print("Cast:", cast)
+    parts = [render_scene(i, s, cast) for i, s in enumerate(script["scenes"])]
     final = concat(parts)
 
     out = Path("out")
@@ -363,7 +400,7 @@ def main() -> None:
     finish(final, out / "short.mp4")
     title = f"{script['title']} #Shorts"
     hashtags = build_hashtags(script)
-    ending = "This is a fictional story about the universe. Comment your choice, and follow for the next one!"
+    ending = "Follow for a new space fact every day."
     (out / "title.txt").write_text(title)
     (out / "description.txt").write_text(
         f"{script['description']}\n\n{ending}\n\n{' '.join(hashtags)}\n"
@@ -373,7 +410,7 @@ def main() -> None:
         f"DESCRIPTION (copy this):\n{script['description']}\n\n{ending}\n\n{' '.join(hashtags)}\n"
     )
 
-    entry = {"topic": script["topic"], "title": script["title"]}
+    entry = {"topic": script["topic"], "title": script["title"], "cast": cast}
     if "episode" in script:
         entry["episode"] = script["episode"]
         entry["summary"] = script.get("summary", "")
