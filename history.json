@@ -410,5 +410,12 @@
   {
     "topic": "The Unmanned Pilot",
     "title": "Deep Space Probe Discovers Who Is Inside"
+  },
+  {
+    "topic": "Solar System Scale",
+    "title": "**How Big Is the Sun Really?**",
+    "cast": {
+      "narrator": "Charon"
+    }
   }
 ]
