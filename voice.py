@@ -24,7 +24,13 @@ KOKORO_VOICES = {
     "old": "bm_george",
     "gruff": "am_michael",
 }
-GEMINI_VOICES = {  # Gemini TTS prebuilt voices, used only if Kokoro fails
+GEMINI_VOICE_POOL = [  # all 30 Gemini TTS prebuilt voices; each character gets one
+    "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe",
+    "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi",
+    "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird",
+    "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+]
+GEMINI_VOICES = {  # fallback voice per role, used when no character voice is given
     "narrator": "Charon", "female": "Kore", "male_brit": "Puck",
     "young": "Aoede", "old": "Orus", "gruff": "Fenrir",
 }
@@ -33,9 +39,9 @@ EDGE_VOICES = {  # Microsoft Edge voices, used only if Gemini fails
     "young": "en-US-JennyNeural", "old": "en-GB-RyanNeural", "gruff": "en-US-GuyNeural",
 }
 GEMINI_TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
-STYLE = ("Say in an expressive, cinematic voice with clear emotion, dramatic pauses and "
-         "a steady, engaging pace")
-SPEED = 1.10  # extra speed-up applied to every voice (1.0 = normal)
+STYLE = ("Say in a calm, neutral, clear voice. Steady pace, friendly and easy to follow, "
+         "no drama or exaggeration")
+SPEED = 1.00  # 1.0 = normal speed. Calm narration: no speed-up
 # ------------------------
 
 _kokoro_pipes = {}
@@ -90,7 +96,7 @@ def _pcm_to_mp3(pcm: bytes, rate: int, path: Path) -> None:
     )
 
 
-def _gemini(text: str, path: Path, role: str) -> bool:
+def _gemini(text: str, path: Path, role: str, voice_name: str = None) -> bool:
     global _gemini_failed
     key = os.environ.get("GEMINI_API_KEY")
     if not key or _gemini_failed:
@@ -100,7 +106,7 @@ def _gemini(text: str, path: Path, role: str) -> bool:
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {
-                "voiceName": GEMINI_VOICES.get(role, GEMINI_VOICES["narrator"])}}},
+                "voiceName": voice_name or GEMINI_VOICES.get(role, GEMINI_VOICES["narrator"])}}},
         },
     }
     for model in GEMINI_TTS_MODELS:
@@ -140,11 +146,11 @@ async def _edge(text: str, path: Path, voice: str) -> None:
     await edge_tts.Communicate(text, voice, rate="+2%").save(str(path))
 
 
-def _make_voice_raw(text: str, path: Path, role: str) -> None:
+def _make_voice_raw(text: str, path: Path, role: str, voice_name: str = None) -> None:
     global _edge_failed
-    if _kokoro(text, path, KOKORO_VOICES.get(role, KOKORO_VOICES["narrator"])):
+    if _gemini(text, path, role, voice_name):  # Gemini voices first
         return
-    if _gemini(text, path, role):
+    if _kokoro(text, path, KOKORO_VOICES.get(role, KOKORO_VOICES["narrator"])):
         return
     if not _edge_failed:
         errors = []
@@ -171,9 +177,9 @@ def _make_voice_raw(text: str, path: Path, role: str) -> None:
     )
 
 
-def make_voice(text: str, path: Path, role: str = "narrator") -> None:
-    """Create the narration for one scene with the chosen voice role, then speed it up slightly."""
-    _make_voice_raw(text, path, role)
+def make_voice(text: str, path: Path, role: str = "narrator", voice_name: str = None) -> None:
+    """Create the narration for one scene. voice_name picks a specific Gemini voice for a character."""
+    _make_voice_raw(text, path, role, voice_name)
     fast = path.with_name(path.stem + "_fast.mp3")
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
