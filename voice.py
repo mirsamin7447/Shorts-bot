@@ -39,9 +39,9 @@ EDGE_VOICES = {  # Microsoft Edge voices, used only if Gemini fails
     "young": "en-US-JennyNeural", "old": "en-GB-RyanNeural", "gruff": "en-US-GuyNeural",
 }
 GEMINI_TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
-STYLE = ("Say in a calm, neutral, clear voice. Steady pace, friendly and easy to follow, "
-         "no drama or exaggeration")
-SPEED = 1.00  # 1.0 = normal speed. Calm narration: no speed-up
+STYLE = ("Say in a light, bright, friendly voice with a warm smile in the tone. Lively but clear, "
+         "easy to follow, no drama")
+SPEED = 1.10  # 1.0 = normal speed. 1.10 = a little faster
 # ------------------------
 
 _kokoro_pipes = {}
