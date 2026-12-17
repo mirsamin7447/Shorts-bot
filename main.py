@@ -39,7 +39,7 @@ SLOT_FORMATS = {
 }
 # Narrator voice per upload time: the 8 am IST video is female, the 7:30 pm IST video is male.
 # Keys are UTC hours of the cron times in post.yml. Other hours (manual runs) use the male voice.
-NARRATOR_BY_SLOT = {2: "female", 14: "narrator"}  # "female" = Kore, "narrator" = Charon (male)
+NARRATOR_BY_SLOT = {2: "female", 14: "narrator"}  # "female" = Zephyr, "narrator" = Puck (both light)
 # Hashtags: every video gets 2-3 tags about its own story, plus these general ones.
 GENERAL_HASHTAGS = ["space", "universe", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
@@ -181,7 +181,7 @@ def generate_script(history: list) -> dict:
     return data
 
 
-CAST_PINS = {"narrator": "Charon", "female": "Kore"}  # optional fixed voices; other speakers get random voices
+CAST_PINS = {"narrator": "Puck", "female": "Zephyr"}  # light, bright voices; other speakers get random voices
 
 
 def build_cast(script: dict, history: list) -> dict:
