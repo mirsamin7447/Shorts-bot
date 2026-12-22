@@ -529,5 +529,15 @@
     "cast": {
       "narrator": "Charon"
     }
+  },
+  {
+    "topic": "The Apple Skin Atmosphere",
+    "title": "Earth Ka Atmosphere Kitna Patla Hai?",
+    "hook": "EARTH KA ATMOSPHERE ITNA PATLA",
+    "lang": "mix",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon"
+    }
   }
 ]
