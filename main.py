@@ -36,13 +36,18 @@ FORMATS = [  # rotated on every daily run so the feed stays fresh
     "a crisp head-to-head comparison between Earth and another planet or moon",
     "a surprising, little-known fact about Earth seen from space",
 ]
+# Language mode:
+#   "alternate" = rotates between English ("en") and Urdu+Hindi+English mix ("mix") automatically
+#   "mix"       = Urdu + Hindi + English mix with Romanized Hinglish captions every run
+#   "en"        = English only
+LANG_MODE = os.environ.get("LANG_MODE", "alternate").strip().lower()
 # Optional per-UTC-hour format overrides. Hours not listed use random.choice(FORMATS).
 SLOT_FORMATS = {}
-# Optional per-UTC-hour narrator override. post.yml runs once daily at 08:00 UTC
-# (targets Indian evening prime time after Actions queue delay) using "narrator" (Puck).
+# Optional per-UTC-hour narrator override for English runs. Mix runs alternate male/female automatically.
 NARRATOR_BY_SLOT = {2: "female", 8: "narrator", 14: "narrator"}
 # Hashtags: every video gets 2-3 tags about its own story, plus these general ones.
 GENERAL_HASHTAGS = ["space", "universe", "astronomy"]
+GENERAL_HASHTAGS_MIX = ["spacefacts", "hindifacts", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
 VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit.
 MAX_BYTES = 4_700_000  # Make.com's free plan accepts files up to 5 MB
@@ -62,6 +67,10 @@ IMPACT_WORDS = {
     "BLACK", "HOLE", "HOLES", "STAR", "STARS", "GALAXY", "OCEAN", "OCEANS", "WATER",
     "BLUE", "WHITE", "RAIN", "RAINS", "WRONG", "MYTH", "SECRET", "HIDDEN", "FIRST",
     "LAST", "IMPOSSIBLE", "SILENT", "GLOW", "SHADOW", "FREEZE", "MELT", "CRUSH",
+    # Hinglish / Urdu science & hook impact words
+    "SURAJ", "ZAMEEN", "DHARTI", "AASMAN", "KHALA", "WAQT", "ROSHNI", "RAAZ",
+    "ASLI", "NAHI", "HAQEEQAT", "SAMUNDAR", "SITARE", "CHAAND", "DUNIYA",
+    "NEELA", "PEELA", "SAFED", "BARISH", "RAFTAAR", "KHATARNAAK", "SACH",
 }
 BANNED_HOOK_PREFIXES = (
     "do you know",
@@ -73,7 +82,16 @@ BANNED_HOOK_PREFIXES = (
     "today we",
     "welcome",
     "imagine",
+    "kya aapko pata hai",
+    "kya aap jaante hain",
+    "kya aap jante hain",
+    "kya aapko pata",
+    "kya aap jaante",
+    "kya aap jante",
+    "aaj hum",
+    "is video mein",
 )
+NON_LATIN_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\uFB50-\uFDFF\uFE70-\uFEFF]")
 # ----------------------------------
 
 WORK = Path("work")
@@ -110,13 +128,40 @@ def clean_tag(word: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", word)
 
 
-def build_hashtags(script: dict) -> list:
+def pick_lang(history: list) -> str:
+    """Resolve 'en' vs 'mix' (Urdu + Hindi + English) for this run."""
+    if LANG_MODE in ("en", "english"):
+        return "en"
+    if LANG_MODE in ("mix", "hi", "hindi", "hinglish", "urdu"):
+        return "mix"
+    # "alternate": flip cleanly every run (even if scheduled 2x/day or 1x/day)
+    last_lang = next((h.get("lang") for h in reversed(history) if h.get("lang") in ("en", "mix")), None)
+    if last_lang:
+        return "en" if last_lang == "mix" else "mix"
+    return "mix"  # start immediately with the new Urdu/Hindi/English mix reel
+
+
+def pick_voice_role(lang: str, history: list) -> str:
+    """Alternate male ('narrator') and female ('female') voices cleanly so both are used."""
+    if lang == "mix":
+        last_mix_role = next(
+            (h.get("voice_role") for h in reversed(history) if h.get("lang") == "mix" and h.get("voice_role") in ("narrator", "female")),
+            None,
+        )
+        if last_mix_role:
+            return "female" if last_mix_role == "narrator" else "narrator"
+        return "narrator"
+    return NARRATOR_BY_SLOT.get(datetime.now(timezone.utc).hour, "narrator")
+
+
+def build_hashtags(script: dict, lang: str = "en") -> list:
     """2-3 story hashtags from the script, then general ones, capped at MAX_HASHTAGS, no duplicates."""
     topic = [clean_tag(t) for t in script.get("hashtags", []) if clean_tag(t)]
     if not topic:  # fallback for scripts without a hashtags list
         topic = [clean_tag(t) for t in script.get("tags", []) if clean_tag(t)][:3]
+    general = GENERAL_HASHTAGS_MIX if lang == "mix" else GENERAL_HASHTAGS
     tags = []
-    for t in topic[:3] + GENERAL_HASHTAGS:
+    for t in topic[:3] + general:
         if t.lower() not in [x.lower() for x in tags]:
             tags.append(t)
     return [f"#{t}" for t in tags[: MAX_HASHTAGS - 1]] + ["#Shorts"]
@@ -161,7 +206,7 @@ def series_position(history: list):
     return n, last, bible
 
 
-def generate_script(history: list) -> dict:
+def generate_script(history: list, lang: str = "en") -> dict:
     used = [h["topic"] for h in history[-60:]]
     fmt = pick_format()
     series = series_position(history)
@@ -201,46 +246,94 @@ def generate_script(history: list) -> dict:
         data["label"] = _clean_label(data.get("label", f"EPISODE {n}"))
         return data
 
-    raw = ask_ai(
-        f"You write ultra-tight, high-retention Instagram Reels and YouTube Shorts about {NICHE}.\n"
-        f"Format for this video: {fmt}\n"
-        f"Pick a fresh, scroll-stopping topic. Do NOT reuse these topics: {used}\n\n"
-        "TARGET LENGTH: 20 to 25 seconds when read briskly — strictly 50 to 64 spoken words TOTAL across all scenes.\n"
-        "Never exceed 64 words! This video MUST finish under 30 seconds.\n\n"
-        "STYLE & VOICE: crisp, vivid, curious, conversational — like explaining something wild to a smart friend. "
-        "Simple everyday words, short punchy sentences, real verified numbers and relatable scale comparisons. "
-        "NO filler, NO fluff, NO textbook phrasing, NO fictional characters or dialogue.\n\n"
-        "STRUCTURE (5 to 7 fast scenes):\n"
-        "1. HOOK (scene 0, 5-9 words): Open IMMEDIATELY with a bold claim, surprising contrast, myth-buster, "
-        "or striking number. FORBIDDEN opening phrases: 'Do you know', 'Did you know', 'Let's find out', "
-        "'Have you ever wondered', 'Imagine', 'Welcome', 'In this video', 'Today'. "
-        "Good examples: 'The Sun is not actually yellow.' / 'Mars sunsets glow bright blue.' / "
-        "'Saturn's rings are younger than dinosaurs.' / 'We have barely seen Earth's deepest ocean.'\n"
-        "2. ESCALATION (3-5 scenes, 7-11 words each): Build curiosity fast — one vivid verified fact, "
-        "number, or visual comparison per scene so viewers keep watching every 2-3 seconds.\n"
-        "3. PAYOFF (last scene, 6-10 words): Land a crisp twist or mind-bending takeaway people want to send to a friend. "
-        "Do NOT say follow, like, or subscribe inside the spoken script.\n\n"
-        "ACCURACY RULE: State only real, verified science facts. Never invent statistics or dates.\n\n"
-        "Return ONLY JSON with keys:\n"
-        '"topic" (short story name), '
-        '"title" (bold curiosity-driven title, under 50 chars, NO #Shorts, NO "Do you know"), '
-        '"hook" (3-6 punchy words for the unique cover thumbnail headline, e.g. "MARS SUNSETS ARE BLUE", '
-        '"THE SUN IS NOT YELLOW", "IT RAINS DIAMONDS HERE"), '
-        '"label" (1-2 word category eyebrow, e.g. "SPACE FACT", "EARTH FACT", "COSMIC MYTH", "PLANET FACT"), '
-        '"description" (1-2 crisp plain sentences with natural search keywords like space, planet name, Earth), '
-        '"question" (one short, fun question viewers will answer in comments, e.g. "Would you live on Mars for a year?"), '
-        '"tags" (6-8 keywords, no # symbol), '
-        '"hashtags" (2-3 specific topic hashtags, single words, no # symbol, e.g. "mars", "saturnrings"), '
-        '"scenes": list of 5-7 objects {"speaker": "narrator", "text": spoken words, '
-        '"visual": specific 2-3 word stock-video query matching the exact words (e.g. "mars surface dust", '
-        '"saturn rings space", "sun solar flare", "deep ocean underwater", "earth orbit night", "nebula stars"), '
-        '"visual_alt": 1-2 simple backup space/Earth words such as "galaxy" or "earth space"}.'
-    )
+    if lang == "mix":
+        prompt = (
+            f"You write ultra-tight, high-retention Instagram Reels and YouTube Shorts about {NICHE}.\n"
+            f"Format for this video: {fmt}\n"
+            f"Pick a fresh, scroll-stopping topic. Do NOT reuse these topics: {used}\n\n"
+            "LANGUAGE (CRITICAL): Write in natural, everyday conversational HINDUSTANI — a smooth, authentic mix of "
+            "Hindi, simple Urdu words (like khala, waqt, raaz, haqeeqat, duniya, roshni, samundar, asli), "
+            "and natural English science terms (like Sun, Mars, black hole, gravity, atmosphere, galaxy, light year, ocean, space). "
+            "It must sound completely natural to Indian and Pakistani young viewers — never stiff textbook Hindi or heavy literary Urdu.\n\n"
+            "TWO TEXT FIELDS PER SCENE (CRITICAL):\n"
+            '- "text": **100% Roman/English letters ONLY (A-Z, 0-9, basic punctuation)**. Zero Devanagari or Urdu script! '
+            'Example: "Suraj asli mein peela nahi hota. Space se yeh bilkul white chamakta hai."\n'
+            '- "tts_text": Same exact sentence written so a Hindi/Indian voice pronounces it naturally — '
+            "use Devanagari script for Hindi/Urdu words and keep English science words in English letters! "
+            'Example: "सूरज असली में पीला नहीं होता। Space से यह बिल्कुल white चमकता है।"\n\n'
+            "TARGET LENGTH: 20 to 25 seconds when read briskly — strictly 50 to 62 spoken words TOTAL across all scenes.\n"
+            "Never exceed 62 words! This video MUST finish under 30 seconds.\n\n"
+            "STRUCTURE (5 to 7 fast scenes):\n"
+            "1. HOOK (scene 0, 5-9 words): Open IMMEDIATELY with a bold claim, myth-buster, or striking number. "
+            "FORBIDDEN openings: 'Kya aapko pata hai', 'Kya aap jaante hain', 'Do you know', 'Did you know', "
+            "'Aaj hum', 'Is video mein', 'Imagine', 'Welcome'. "
+            "Good examples: 'Suraj asli mein peela nahi hota.' / 'Mars par sunset neela hota hai.' / "
+            "'Saturn ke rings dinosaurs se bhi naye hain.'\n"
+            "2. ESCALATION (3-5 scenes, 7-11 words each): Build curiosity fast with real verified numbers or comparisons.\n"
+            "3. PAYOFF (last scene, 6-10 words): Crisp twist or takeaway people want to send to a friend. "
+            "Do NOT say follow, like, or subscribe inside the spoken script.\n\n"
+            "ACCURACY RULE: Only real, verified science facts. Never invent statistics or dates.\n\n"
+            "Return ONLY JSON with keys:\n"
+            '"topic" (short English topic name for history deduplication), '
+            '"title" (bold Romanized Hinglish/Urdu/English title under 50 chars, NO #Shorts, NO Devanagari/Urdu script), '
+            '"hook" (3-6 Romanized words for cover headline, e.g. "SURAJ PEELA NAHI HOTA", "MARS PAR SUNSET NEELA"), '
+            '"label" (1-2 Romanized uppercase words, e.g. "SPACE RAAZ", "SPACE FACT", "EARTH FACT"), '
+            '"description" (1-2 crisp Romanized sentences blending Hindi, Urdu, and English with search keywords), '
+            '"question" (one short fun Romanized comment question, e.g. "Kya aap Mars par 1 saal reh sakte hain?"), '
+            '"tags" (6-8 keywords in English letters, no # symbol), '
+            '"hashtags" (2-3 specific topic hashtags in English letters, single words, no # symbol, e.g. "mars", "saturnrings"), '
+            '"scenes": list of 5-7 objects {"speaker": "narrator", "text": "Roman letters ONLY", "tts_text": "Devanagari Hindi/Urdu + English science words", '
+            '"visual": "2-3 word English stock-video query matching the fact", "visual_alt": "1-2 word English backup space/Earth query"}.'
+        )
+    else:
+        prompt = (
+            f"You write ultra-tight, high-retention Instagram Reels and YouTube Shorts about {NICHE}.\n"
+            f"Format for this video: {fmt}\n"
+            f"Pick a fresh, scroll-stopping topic. Do NOT reuse these topics: {used}\n\n"
+            "TARGET LENGTH: 20 to 25 seconds when read briskly — strictly 50 to 64 spoken words TOTAL across all scenes.\n"
+            "Never exceed 64 words! This video MUST finish under 30 seconds.\n\n"
+            "STYLE & VOICE: crisp, vivid, curious, conversational — like explaining something wild to a smart friend. "
+            "Simple everyday words, short punchy sentences, real verified numbers and relatable scale comparisons. "
+            "NO filler, NO fluff, NO textbook phrasing, NO fictional characters or dialogue.\n\n"
+            "STRUCTURE (5 to 7 fast scenes):\n"
+            "1. HOOK (scene 0, 5-9 words): Open IMMEDIATELY with a bold claim, surprising contrast, myth-buster, "
+            "or striking number. FORBIDDEN opening phrases: 'Do you know', 'Did you know', 'Let's find out', "
+            "'Have you ever wondered', 'Imagine', 'Welcome', 'In this video', 'Today'. "
+            "Good examples: 'The Sun is not actually yellow.' / 'Mars sunsets glow bright blue.' / "
+            "'Saturn's rings are younger than dinosaurs.' / 'We have barely seen Earth's deepest ocean.'\n"
+            "2. ESCALATION (3-5 scenes, 7-11 words each): Build curiosity fast — one vivid verified fact, "
+            "number, or visual comparison per scene so viewers keep watching every 2-3 seconds.\n"
+            "3. PAYOFF (last scene, 6-10 words): Land a crisp twist or mind-bending takeaway people want to send to a friend. "
+            "Do NOT say follow, like, or subscribe inside the spoken script.\n\n"
+            "ACCURACY RULE: State only real, verified science facts. Never invent statistics or dates.\n\n"
+            "Return ONLY JSON with keys:\n"
+            '"topic" (short story name), '
+            '"title" (bold curiosity-driven title, under 50 chars, NO #Shorts, NO "Do you know"), '
+            '"hook" (3-6 punchy words for the unique cover thumbnail headline, e.g. "MARS SUNSETS ARE BLUE", '
+            '"THE SUN IS NOT YELLOW", "IT RAINS DIAMONDS HERE"), '
+            '"label" (1-2 word category eyebrow, e.g. "SPACE FACT", "EARTH FACT", "COSMIC MYTH", "PLANET FACT"), '
+            '"description" (1-2 crisp plain sentences with natural search keywords like space, planet name, Earth), '
+            '"question" (one short, fun question viewers will answer in comments, e.g. "Would you live on Mars for a year?"), '
+            '"tags" (6-8 keywords, no # symbol), '
+            '"hashtags" (2-3 specific topic hashtags, single words, no # symbol, e.g. "mars", "saturnrings"), '
+            '"scenes": list of 5-7 objects {"speaker": "narrator", "text": spoken words, '
+            '"visual": specific 2-3 word stock-video query matching the exact words (e.g. "mars surface dust", '
+            '"saturn rings space", "sun solar flare", "deep ocean underwater", "earth orbit night", "nebula stars"), '
+            '"visual_alt": 1-2 simple backup space/Earth words such as "galaxy" or "earth space"}.'
+        )
+    raw = ask_ai(prompt)
     raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
     data = json.loads(raw)
     assert 4 <= len(data["scenes"]) <= 10, "unexpected scene count"
+    if lang == "mix":
+        for field in ("title", "hook", "label"):
+            if NON_LATIN_RE.search(data.get(field, "")):
+                raise ValueError(f"Non-Latin script leaked into caption field '{field}': {data.get(field)}")
+        for idx, s in enumerate(data["scenes"]):
+            if NON_LATIN_RE.search(s.get("text", "")):
+                raise ValueError(f"Non-Latin script leaked into scene {idx} caption text")
     data["hook"] = _clean_hook(data.get("hook", ""), data.get("title", ""))
-    data["label"] = _clean_label(data.get("label", "SPACE FACT"))
+    data["label"] = _clean_label(data.get("label", "SPACE RAAZ" if lang == "mix" else "SPACE FACT"))
     return data
 
 
@@ -422,11 +515,13 @@ def _motion_params(i: int):
 
 
 def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
-                 hook: str, label: str) -> Path:
+                 hook: str, label: str, lang: str = "en") -> Path:
     audio, clip, out = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
 
     speaker = scene.get("speaker", "narrator")
-    make_voice(scene["text"], audio, speaker, cast.get(speaker))
+    spoken = (scene.get("tts_text") or scene["text"]).strip()
+    tts_lang = "hi" if lang == "mix" else "en"
+    make_voice(spoken, audio, speaker, cast.get(speaker), lang=tts_lang)
     length = max(duration(audio) + 0.12, 0.5)
 
     queries = [
@@ -578,16 +673,18 @@ def main() -> None:
     script_file = os.environ.get("SCRIPT_FILE", "").strip()
     if script_file:  # render a story you wrote yourself
         script = json.loads(Path(script_file).read_text(encoding="utf-8"))
+        lang = script.get("lang", "en")
         script["hook"] = _clean_hook(script.get("hook", ""), script.get("title", ""))
-        script["label"] = _clean_label(script.get("label", "SPACE FACT"))
+        script["label"] = _clean_label(script.get("label", "SPACE RAAZ" if lang == "mix" else "SPACE FACT"))
         print("Using script file:", script_file)
     else:
-        script = generate_script(history)
-    if not SERIES_ON:  # factual reels: one narrator, with the voice chosen by upload time
-        role = NARRATOR_BY_SLOT.get(datetime.now(timezone.utc).hour, "narrator")
+        lang = pick_lang(history)
+        script = generate_script(history, lang=lang)
+    role = pick_voice_role(lang, history)
+    if not SERIES_ON:  # factual reels: one narrator per video, rotating male & female for mix
         for s in script["scenes"]:
             s["speaker"] = role
-        print("Narrator voice role:", role)
+        print(f"Language mode: {lang} | Narrator role: {role}")
     print("Topic:", script["topic"])
     print("Hook:", script["hook"])
 
@@ -595,7 +692,7 @@ def main() -> None:
     print("Cast:", cast)
     scenes = script["scenes"]
     parts = [
-        render_scene(i, len(scenes), s, cast, script["hook"], script["label"])
+        render_scene(i, len(scenes), s, cast, script["hook"], script["label"], lang=lang)
         for i, s in enumerate(scenes)
     ]
     final = concat(parts)
@@ -606,9 +703,13 @@ def main() -> None:
 
     raw_title = re.sub(r"\s*#shorts\b", "", script["title"], flags=re.I).strip()
     title = f"{raw_title} #Shorts"
-    hashtags = build_hashtags(script)
+    hashtags = build_hashtags(script, lang=lang)
     question = script.get("question", "").strip()
-    ending = "Follow for 1 mind-bending space & Earth fact daily."
+    ending = (
+        "Roz 1 naya space aur Earth fact ke liye follow karein."
+        if lang == "mix"
+        else "Follow for 1 mind-bending space & Earth fact daily."
+    )
     desc_lines = [script["description"]]
     if question:
         desc_lines.append(question)
@@ -623,7 +724,14 @@ def main() -> None:
         f"DESCRIPTION (copy this):\n{description_body}"
     )
 
-    entry = {"topic": script["topic"], "title": raw_title, "hook": script["hook"], "cast": cast}
+    entry = {
+        "topic": script["topic"],
+        "title": raw_title,
+        "hook": script["hook"],
+        "lang": lang,
+        "voice_role": role,
+        "cast": cast,
+    }
     if "episode" in script:
         entry["episode"] = script["episode"]
         entry["summary"] = script.get("summary", "")
