@@ -539,5 +539,15 @@
     "cast": {
       "narrator": "Charon"
     }
+  },
+  {
+    "topic": "Earth Airglow",
+    "title": "Why Earth Glows Green From Space",
+    "hook": "EARTH GLOWS IN THE DARK",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon"
+    }
   }
 ]
