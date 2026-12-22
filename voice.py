@@ -39,9 +39,9 @@ EDGE_VOICES = {  # Microsoft Edge voices, used only if Gemini fails
     "young": "en-US-JennyNeural", "old": "en-GB-RyanNeural", "gruff": "en-US-GuyNeural",
 }
 GEMINI_TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
-STYLE = ("Say in a light, bright, friendly voice with a warm smile in the tone. Lively but clear, "
-         "easy to follow, no drama")
-SPEED = 1.10  # 1.0 = normal speed. 1.10 = a little faster
+STYLE = ("Say like a sharp, curious, energetic science storyteller. Crisp, confident, lively pace "
+         "with natural emphasis on surprising numbers and twists. Clear and engaging, never robotic or sleepy")
+SPEED = 1.15  # 1.0 = normal speed. 1.15 = snappy Shorts/Reels pace while staying crystal clear
 # ------------------------
 
 _kokoro_pipes = {}
@@ -85,9 +85,9 @@ def _kokoro(text: str, path: Path, voice_id: str) -> bool:
 
 def _pcm_to_mp3(pcm: bytes, rate: int, path: Path) -> None:
     """Raw 16-bit mono PCM -> mp3, trimming silence at both ends."""
-    trim = ("silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,"
+    trim = ("silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.03,"
             "areverse,"
-            "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,"
+            "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.03,"
             "areverse")
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1",
@@ -143,7 +143,7 @@ def _gemini(text: str, path: Path, role: str, voice_name: str = None) -> bool:
 
 
 async def _edge(text: str, path: Path, voice: str) -> None:
-    await edge_tts.Communicate(text, voice, rate="+2%").save(str(path))
+    await edge_tts.Communicate(text, voice, rate="+10%").save(str(path))
 
 
 def _make_voice_raw(text: str, path: Path, role: str, voice_name: str = None) -> None:
