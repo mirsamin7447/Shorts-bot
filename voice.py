@@ -34,13 +34,20 @@ GEMINI_VOICES = {  # fallback voice per role, used when no character voice is gi
     "narrator": "Charon", "female": "Kore", "male_brit": "Puck",
     "young": "Aoede", "old": "Orus", "gruff": "Fenrir",
 }
-EDGE_VOICES = {  # Microsoft Edge voices, used only if Gemini fails
+EDGE_VOICES = {  # Microsoft Edge voices, used for English fallback
     "narrator": "en-US-GuyNeural", "female": "en-US-AriaNeural", "male_brit": "en-GB-RyanNeural",
     "young": "en-US-JennyNeural", "old": "en-GB-RyanNeural", "gruff": "en-US-GuyNeural",
+}
+EDGE_VOICES_HI = {  # Native Hindi/Urdu-friendly Microsoft Edge voices (both male & female)
+    "narrator": "hi-IN-MadhurNeural", "female": "hi-IN-SwaraNeural", "male_brit": "hi-IN-MadhurNeural",
+    "young": "hi-IN-SwaraNeural", "old": "hi-IN-MadhurNeural", "gruff": "hi-IN-MadhurNeural",
 }
 GEMINI_TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]
 STYLE = ("Say like a sharp, curious, energetic science storyteller. Crisp, confident, lively pace "
          "with natural emphasis on surprising numbers and twists. Clear and engaging, never robotic or sleepy")
+STYLE_HI = ("Say in natural, energetic everyday Hindustani (a smooth mix of Hindi, simple Urdu, and English "
+            "science words) like a sharp, friendly science storyteller. Crisp, confident, lively pace with "
+            "natural emphasis on surprising numbers and twists. Clear pronunciation, never robotic")
 SPEED = 1.15  # 1.0 = normal speed. 1.15 = snappy Shorts/Reels pace while staying crystal clear
 # ------------------------
 
@@ -96,13 +103,14 @@ def _pcm_to_mp3(pcm: bytes, rate: int, path: Path) -> None:
     )
 
 
-def _gemini(text: str, path: Path, role: str, voice_name: str = None) -> bool:
+def _gemini(text: str, path: Path, role: str, voice_name: str = None, lang: str = "en") -> bool:
     global _gemini_failed
     key = os.environ.get("GEMINI_API_KEY")
     if not key or _gemini_failed:
         return False
+    style = STYLE_HI if lang == "hi" else STYLE
     body = {
-        "contents": [{"parts": [{"text": f"{STYLE}: {text}"}]}],
+        "contents": [{"parts": [{"text": f"{style}: {text}"}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {
@@ -146,16 +154,18 @@ async def _edge(text: str, path: Path, voice: str) -> None:
     await edge_tts.Communicate(text, voice, rate="+10%").save(str(path))
 
 
-def _make_voice_raw(text: str, path: Path, role: str, voice_name: str = None) -> None:
+def _make_voice_raw(text: str, path: Path, role: str, voice_name: str = None, lang: str = "en") -> None:
     global _edge_failed
-    if _gemini(text, path, role, voice_name):  # Gemini voices first
+    if _gemini(text, path, role, voice_name, lang=lang):  # Gemini voices first (supports EN + HI/UR/EN mix)
         return
-    if _kokoro(text, path, KOKORO_VOICES.get(role, KOKORO_VOICES["narrator"])):
+    if lang == "en" and _kokoro(text, path, KOKORO_VOICES.get(role, KOKORO_VOICES["narrator"])):
         return
     if not _edge_failed:
         errors = []
+        edge_map = EDGE_VOICES_HI if lang == "hi" else EDGE_VOICES
+        edge_default = edge_map["narrator"]
         try:
-            asyncio.run(_edge(text, path, EDGE_VOICES.get(role, EDGE_VOICES["narrator"])))
+            asyncio.run(_edge(text, path, edge_map.get(role, edge_default)))
             if _ok(path):
                 return
         except Exception as e:
@@ -165,21 +175,25 @@ def _make_voice_raw(text: str, path: Path, role: str, voice_name: str = None) ->
     try:
         from gtts import gTTS
 
-        gTTS(text, lang="en").save(str(path))
+        gTTS(text, lang="hi" if lang == "hi" else "en").save(str(path))
         if _ok(path):
             return
     except Exception as e:
         print("Google TTS failed:", type(e).__name__, e)
     wav = path.with_suffix(".wav")
-    subprocess.run(["espeak-ng", "-s", "150", "-w", str(wav), text], check=True)
+    espeak_cmd = ["espeak-ng", "-s", "155", "-w", str(wav)]
+    if lang == "hi":
+        espeak_cmd += ["-v", "hi"]
+    espeak_cmd.append(text)
+    subprocess.run(espeak_cmd, check=True)
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), str(path)], check=True
     )
 
 
-def make_voice(text: str, path: Path, role: str = "narrator", voice_name: str = None) -> None:
-    """Create the narration for one scene. voice_name picks a specific Gemini voice for a character."""
-    _make_voice_raw(text, path, role, voice_name)
+def make_voice(text: str, path: Path, role: str = "narrator", voice_name: str = None, lang: str = "en") -> None:
+    """Create the narration for one scene. lang='hi' uses native Hindi/Hindustani voices."""
+    _make_voice_raw(text, path, role, voice_name, lang=lang)
     fast = path.with_name(path.stem + "_fast.mp3")
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
