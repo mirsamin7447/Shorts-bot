@@ -1,6 +1,7 @@
 """
-Fully automatic eerie mystery Shorts bot (episodes, cliffhangers, viewer choices).
-One run = one Short: script -> voiceover -> stock footage -> bold captions -> music mix.
+Fully automatic Cosmic Bites Reels/Shorts bot (factual bite-sized space & Earth videos, or series).
+One run = one sub-30s Reel: hook script -> voiceover -> vertical-aware stock footage ->
+unique frame-0 cover hook card + kinetic captions + progress bar -> warm cosmic ambient mix.
 The finished video, title, description and hashtags are saved in out/. The workflow then
 publishes them as a GitHub Release and pings a Make.com webhook that uploads them.
 Needs ffmpeg. Secrets come from environment variables (see SETUP.md).
@@ -19,32 +20,60 @@ import requests
 from voice import GEMINI_VOICE_POOL, make_voice
 
 # ---- Settings you can change ----
-NICHE = "calm, neutral, factual short videos about the universe: stars, planets, galaxies and black holes"
+NICHE = (
+    "mind-bending, verified space, planet, and Earth science facts: "
+    "stars, black holes, extreme planets, cosmic scale, and surprising wonders of Earth"
+)
 SERIES_ON = False  # True runs the fictional episode series; False makes factual reels
-CHANNEL = "COSMIC BITES"  # small watermark shown at the top of every video
+CHANNEL = "COSMIC BITES"  # subtle brand pill shown near the top of every video
 MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"]  # tried in order
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FORMATS = [  # a random one is picked for the evening slot so videos don't feel repetitive
-    "a fact about how big something in the universe is, compared to everyday things",
-    "a fact about how a star or planet changes over time",
-    "a fact about how we know something about distant space",
-    "a fact about the far future of the universe",
-    "a fact about a common misconception about space, corrected",
+FORMATS = [  # rotated on every daily run so the feed stays fresh
+    "a jaw-dropping scale comparison between something in space and an everyday object",
+    "a common myth about space or Earth that school got wrong, busted clearly",
+    "a 'what would happen if' survival or physics fact about another planet or star",
+    "extreme cosmic weather or bizarre physics (like diamond rain, supersonic winds, or time dilation)",
+    "a crisp head-to-head comparison between Earth and another planet or moon",
+    "a surprising, little-known fact about Earth seen from space",
 ]
-# Each scheduled run uses a different format, so the channel mixes video types.
-# Keys are UTC hours of the cron times in post.yml: 02:30 (8 am IST) and 14:00 (7:30 pm IST).
-SLOT_FORMATS = {
-    2: "one clear fact about a star or planet, explained step by step",
-    14: None,  # evening slot uses the rotating FORMATS above
-}
-# Narrator voice per upload time: the 8 am IST video is female, the 7:30 pm IST video is male.
-# Keys are UTC hours of the cron times in post.yml. Other hours (manual runs) use the male voice.
-NARRATOR_BY_SLOT = {2: "female", 14: "narrator"}  # "female" = Zephyr, "narrator" = Puck (both light)
+# Optional per-UTC-hour format overrides. Hours not listed use random.choice(FORMATS).
+SLOT_FORMATS = {}
+# Optional per-UTC-hour narrator override. post.yml runs once daily at 08:00 UTC
+# (targets Indian evening prime time after Actions queue delay) using "narrator" (Puck).
+NARRATOR_BY_SLOT = {2: "female", 8: "narrator", 14: "narrator"}
 # Hashtags: every video gets 2-3 tags about its own story, plus these general ones.
 GENERAL_HASHTAGS = ["space", "universe", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
-VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit. Use 1080, 1920 on a paid Make plan.
+VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit.
 MAX_BYTES = 4_700_000  # Make.com's free plan accepts files up to 5 MB
+MAX_DURATION = 28.5  # strict safety cap so every finished Reel/Short stays under 30 seconds
+HOOK_CARD_SECS = 1.6  # unique cover headline shown on frame 0 through 1.6s of scene 0
+
+# Brand palette matching the Cosmic Bites planet-bite logo
+ACCENT_CYAN = "0x38BDF8"
+ACCENT_GOLD = "0xFFD54A"
+CARD_NAVY = "0x070B19"
+
+IMPACT_WORDS = {
+    "ACTUAL", "ACTUALLY", "NEVER", "FASTEST", "BIGGEST", "SMALLEST", "HOTTEST",
+    "COLDEST", "OLDEST", "YOUNGEST", "DEAD", "KILL", "KILLS", "SURVIVE", "DISAPPEAR",
+    "EXPLODE", "DIAMOND", "DIAMONDS", "GRAVITY", "TIME", "LIGHT", "SPEED", "SPACE",
+    "EARTH", "SUN", "MOON", "MARS", "SATURN", "JUPITER", "VENUS", "MERCURY", "PLUTO",
+    "BLACK", "HOLE", "HOLES", "STAR", "STARS", "GALAXY", "OCEAN", "OCEANS", "WATER",
+    "BLUE", "WHITE", "RAIN", "RAINS", "WRONG", "MYTH", "SECRET", "HIDDEN", "FIRST",
+    "LAST", "IMPOSSIBLE", "SILENT", "GLOW", "SHADOW", "FREEZE", "MELT", "CRUSH",
+}
+BANNED_HOOK_PREFIXES = (
+    "do you know",
+    "did you know",
+    "let's find out",
+    "lets find out",
+    "have you ever wondered",
+    "in this video",
+    "today we",
+    "welcome",
+    "imagine",
+)
 # ----------------------------------
 
 WORK = Path("work")
@@ -93,6 +122,32 @@ def build_hashtags(script: dict) -> list:
     return [f"#{t}" for t in tags[: MAX_HASHTAGS - 1]] + ["#Shorts"]
 
 
+def _clean_hook(raw_hook: str, fallback_title: str) -> str:
+    """Normalize a Reel cover headline and strip tired filler prefixes."""
+    hook = re.sub(r"#\S+", "", (raw_hook or "").strip())
+    hook = re.sub(r"\s+", " ", hook).strip(" .,!:-?")
+    low = hook.lower()
+    for p in BANNED_HOOK_PREFIXES:
+        if low.startswith(p):
+            hook = hook[len(p):].lstrip(" :,.-!?")
+            low = hook.lower()
+    if len(hook.split()) < 2:
+        cleaned_title = re.sub(r"#\S+", "", (fallback_title or "").strip())
+        hook = " ".join(cleaned_title.split()[:6]).strip(" .,!:-?")
+    words = hook.split()
+    if len(words) > 7:
+        hook = " ".join(words[:7])
+    return hook.upper() if hook else "SPACE FACT"
+
+
+def _clean_label(raw_label: str) -> str:
+    label = re.sub(r"[^A-Za-z0-9 &'-]", "", (raw_label or "").strip())
+    label = re.sub(r"\s+", " ", label).strip().upper()
+    if not label or len(label) > 18:
+        return "SPACE FACT"
+    return label
+
+
 def series_position(history: list):
     """Returns (episode number, last episode summary, bible) while the series runs, else None."""
     if not SERIES_ON or not SERIES_BIBLE.exists():
@@ -119,65 +174,73 @@ def generate_script(history: list) -> dict:
             f"This is episode {n} of {bible['episodes']}.\n"
             f"Story beat for this episode: {beat}\n"
             f"Previous episode summary: {last_summary}\n\n"
-            "Write the episode as a short scene with 2-4 characters in the same room who talk to each other. "
-            "Keep the characters consistent with the bible. Length: 30-40 seconds, about 75-100 spoken words. "
-            "Open with a one-line recap, then advance the story to the beat. "
-            "End on a cliffhanger unless this is the final episode, which resolves the story. "
-            "Finish with a choice for viewers, for example 'Comment A if we run, B if we ask it what it wants.' "
+            "Write the episode as a tight scene with 2-4 characters in the same room who talk to each other. "
+            "Keep the characters consistent with the bible. Length: 20-26 seconds, strictly under 65 spoken words. "
+            "Open immediately on action, advance to the beat, end on a cliffhanger unless final episode. "
+            "Finish with a choice for viewers, e.g. 'Comment A if we run, B if we answer.' "
             "Do not say follow or subscribe. This is fiction.\n\n"
             "Return ONLY JSON with keys:\n"
             '"topic" (short episode name), "title" (under 50 chars, starting with "Ep N:"), '
+            '"hook" (3-5 word dramatic cover headline, uppercase-friendly), '
+            '"label" (1-2 word tag like "EPISODE N"), '
             '"summary" (1-2 sentences of what happens, for the next episode), '
             '"description" (2 sentences, saying it is a fictional story and what happens), '
+            '"question" (one short comment prompt), '
             '"tags" (6-8 keywords, no # symbol), '
             '"hashtags" (2-3 hashtags, no # symbol), '
-            '"scenes": list of 6-12 objects {"speaker": narrator, female, male_brit, young, old or gruff, '
+            '"scenes": list of 5-8 objects {"speaker": narrator, female, male_brit, young, old or gruff, '
             '"text": words spoken, "visual": 2-3 word stock-video search that matches the scene, '
             '"visual_alt": one simple backup word}.'
         )
         raw = ask_ai(prompt)
         raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
         data = json.loads(raw)
-        assert 5 <= len(data["scenes"]) <= 14, "unexpected scene count"
+        assert 4 <= len(data["scenes"]) <= 10, "unexpected scene count"
         data["episode"] = n
+        data["hook"] = _clean_hook(data.get("hook", ""), data.get("title", ""))
+        data["label"] = _clean_label(data.get("label", f"EPISODE {n}"))
         return data
+
     raw = ask_ai(
-        f"You write calm, neutral, factual YouTube Shorts for a channel about {NICHE}.\n"
+        f"You write ultra-tight, high-retention Instagram Reels and YouTube Shorts about {NICHE}.\n"
         f"Format for this video: {fmt}\n"
-        f"Pick a fresh, original story. Do NOT reuse these topics: {used}\n\n"
-        "Length: 30-40 seconds when read at a steady pace, about 75-100 spoken words in total.\n"
-        "Style: a calm, neutral narrator with a steady, measured tone. No hype, no exaggerated "
-        "adjectives, no dramatic music cues in the words. Short, clear sentences.\n"
-        "Language: plain everyday words that anyone can understand, as if explaining to a 12-year-old. "
-        "Avoid jargon. If a technical word is needed, explain it in the same sentence in simple words, "
-        "for example 'a neutron star, the tiny, super-dense leftover of a dead star'.\n"
-        "Structure:\n"
-        "1. OPENING (first scene, max 14 words): start with 'Do you know' or 'Let's find out why', "
-        "then ask the topic as a plain question, for example 'Do you know why the Moon is slowly moving away?' "
-        "Never start with 'Imagine' or 'Welcome'.\n"
-        "2. EXPLANATION: 4-7 scenes. Each gives one verified fact with a real number or scale, "
-        "explained in simple words.\n"
-        "CHARACTERS: the story can have up to 3 characters who speak in their own scenes. "
-        "Use speaker 'narrator' for narration. Use 'female', 'male_brit', 'young', 'old' or 'gruff' "
-        "for a character's spoken lines, and keep the same speaker for the same character.\n"
-        "3. CLOSE: one sentence that sums up the fact, with no hype. Do not say follow or subscribe.\n"
-        "Rules: state only facts you are confident are accurate, and never invent numbers. "
-        "No characters, no dialogue, no fiction. Simple words anyone can follow. "
-        "Each scene is 4-9 words, written the way a narrator speaks.\n\n"
+        f"Pick a fresh, scroll-stopping topic. Do NOT reuse these topics: {used}\n\n"
+        "TARGET LENGTH: 20 to 25 seconds when read briskly — strictly 50 to 64 spoken words TOTAL across all scenes.\n"
+        "Never exceed 64 words! This video MUST finish under 30 seconds.\n\n"
+        "STYLE & VOICE: crisp, vivid, curious, conversational — like explaining something wild to a smart friend. "
+        "Simple everyday words, short punchy sentences, real verified numbers and relatable scale comparisons. "
+        "NO filler, NO fluff, NO textbook phrasing, NO fictional characters or dialogue.\n\n"
+        "STRUCTURE (5 to 7 fast scenes):\n"
+        "1. HOOK (scene 0, 5-9 words): Open IMMEDIATELY with a bold claim, surprising contrast, myth-buster, "
+        "or striking number. FORBIDDEN opening phrases: 'Do you know', 'Did you know', 'Let's find out', "
+        "'Have you ever wondered', 'Imagine', 'Welcome', 'In this video', 'Today'. "
+        "Good examples: 'The Sun is not actually yellow.' / 'Mars sunsets glow bright blue.' / "
+        "'Saturn's rings are younger than dinosaurs.' / 'We have barely seen Earth's deepest ocean.'\n"
+        "2. ESCALATION (3-5 scenes, 7-11 words each): Build curiosity fast — one vivid verified fact, "
+        "number, or visual comparison per scene so viewers keep watching every 2-3 seconds.\n"
+        "3. PAYOFF (last scene, 6-10 words): Land a crisp twist or mind-bending takeaway people want to send to a friend. "
+        "Do NOT say follow, like, or subscribe inside the spoken script.\n\n"
+        "ACCURACY RULE: State only real, verified science facts. Never invent statistics or dates.\n\n"
         "Return ONLY JSON with keys:\n"
-        '"topic" (short story name), "title" (bold and curiosity-driven, under 55 chars), '
-        '"description" (2 sentences stating the fact plainly), '
+        '"topic" (short story name), '
+        '"title" (bold curiosity-driven title, under 50 chars, NO #Shorts, NO "Do you know"), '
+        '"hook" (3-6 punchy words for the unique cover thumbnail headline, e.g. "MARS SUNSETS ARE BLUE", '
+        '"THE SUN IS NOT YELLOW", "IT RAINS DIAMONDS HERE"), '
+        '"label" (1-2 word category eyebrow, e.g. "SPACE FACT", "EARTH FACT", "COSMIC MYTH", "PLANET FACT"), '
+        '"description" (1-2 crisp plain sentences with natural search keywords like space, planet name, Earth), '
+        '"question" (one short, fun question viewers will answer in comments, e.g. "Would you live on Mars for a year?"), '
         '"tags" (6-8 keywords, no # symbol), '
-        '"hashtags" (2-3 hashtags about this exact topic, single words or short phrases, '
-        'no # symbol, e.g. "neutronstars", "blackholes"),\n'
-        '"scenes": list of 4-8 objects {"speaker": "narrator", "text": words spoken in this scene, '
-        '"visual": 2-3 word stock-video search that shows the fact, such as "milky way timelapse", '
-        '"black hole", "nebula", "space station", "meteor shower", "galaxy", "earth from space", '
-        '"visual_alt": one simple backup word such as "galaxy"}.'
+        '"hashtags" (2-3 specific topic hashtags, single words, no # symbol, e.g. "mars", "saturnrings"), '
+        '"scenes": list of 5-7 objects {"speaker": "narrator", "text": spoken words, '
+        '"visual": specific 2-3 word stock-video query matching the exact words (e.g. "mars surface dust", '
+        '"saturn rings space", "sun solar flare", "deep ocean underwater", "earth orbit night", "nebula stars"), '
+        '"visual_alt": 1-2 simple backup space/Earth words such as "galaxy" or "earth space"}.'
     )
     raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
     data = json.loads(raw)
-    assert 5 <= len(data["scenes"]) <= 14, "unexpected scene count"
+    assert 4 <= len(data["scenes"]) <= 10, "unexpected scene count"
+    data["hook"] = _clean_hook(data.get("hook", ""), data.get("title", ""))
+    data["label"] = _clean_label(data.get("label", "SPACE FACT"))
     return data
 
 
@@ -215,12 +278,23 @@ def duration(path: Path) -> float:
 _used_clips: set = set()
 
 
-def _pick_url(hit: dict):
-    for size in ("large", "medium", "small"):  # biggest size that is not 4K
-        v = hit["videos"].get(size, {})
-        if v.get("url") and v.get("width", 1920) <= 2100:
-            return v["url"]
-    return None
+def _pick_video_variant(hit: dict):
+    """Pick the sharpest variant up to 1080p/2100px wide, returning (url, width, height)."""
+    for size in ("large", "medium", "small"):
+        v = hit.get("videos", {}).get(size, {})
+        w = int(v.get("width") or 0)
+        h = int(v.get("height") or 0)
+        if v.get("url") and w <= 2100:
+            return v["url"], w, h
+    return None, 0, 0
+
+
+def _clip_sort_key(hit: dict, min_dur: float):
+    """Prefer clips that are long enough AND closer to vertical 9:16 (less cropping/blur)."""
+    dur_short = hit.get("duration", 0) < min_dur
+    _, w, h = _pick_video_variant(hit)
+    is_vertical_or_square = 0 if (h > 0 and w > 0 and h >= w * 0.9) else 1
+    return (dur_short, is_vertical_or_square, random.random())
 
 
 def get_clip(query: str, dest: Path, min_dur: float = 0.0) -> bool:
@@ -232,12 +306,11 @@ def get_clip(query: str, dest: Path, min_dur: float = 0.0) -> bool:
     )
     r.raise_for_status()
     hits = r.json().get("hits", [])
-    random.shuffle(hits)
-    hits.sort(key=lambda h: h.get("duration", 0) < min_dur)  # long-enough clips first
+    hits.sort(key=lambda h: _clip_sort_key(h, min_dur))
     for h in hits:
         if h["id"] in _used_clips:
             continue
-        url = _pick_url(h)
+        url, _, _ = _pick_video_variant(h)
         if url:
             dest.write_bytes(requests.get(url, timeout=120).content)
             _used_clips.add(h["id"])
@@ -245,74 +318,172 @@ def get_clip(query: str, dest: Path, min_dur: float = 0.0) -> bool:
     return False
 
 
-def caption_filters(i: int, text: str, length: float) -> str:
-    """Bold thumbnail-style captions: 2-3 uppercase words at a time, upper part of the screen.
-    The last caption of each scene is red; numbers are gold."""
+def hook_card_filters(hook: str, label: str, length: float) -> str:
+    """Unique, scroll-stopping cover headline rendered on frame 0 through 1.6s of scene 0.
+    Positioned in the centered 4:5/3:4 safe zone so Instagram's profile grid displays the exact topic
+    instead of generic 'DO YOU KNOW' text."""
+    end = min(HOOK_CARD_SECS, length)
+    lines = textwrap.wrap(hook.upper(), width=15)[:3] or ["SPACE FACT"]
+    label_text = label.upper()
+
+    line_h = 64
+    card_pad_top = 74  # room for eyebrow category label
+    card_pad_bottom = 34
+    card_h = card_pad_top + len(lines) * line_h + card_pad_bottom
+    card_x = 46
+    card_w = VIDEO_W - card_x * 2
+    card_y = int(VIDEO_H * 0.48 - card_h / 2)
+    en = f"enable='between(t,0,{end:.2f})'"
+
+    parts = [
+        # Dark cosmic card backing
+        f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={CARD_NAVY}@0.82:t=fill:{en}",
+        # Gold top bar + cyan bottom bar matching the Cosmic Bites planet-bite logo
+        f"drawbox=x={card_x}:y={card_y}:w={card_w}:h=6:color={ACCENT_GOLD}@1.0:t=fill:{en}",
+        f"drawbox=x={card_x}:y={card_y + card_h - 5}:w={card_w}:h=5:color={ACCENT_CYAN}@1.0:t=fill:{en}",
+    ]
+
+    lbl_file = WORK / "hook_label.txt"
+    lbl_file.write_text(label_text, encoding="utf-8")
+    parts.append(
+        f"drawtext=fontfile={FONT}:textfile={lbl_file}:expansion=none:fontsize=22:"
+        f"fontcolor={ACCENT_GOLD}:shadowx=2:shadowy=2:shadowcolor=black@0.8:"
+        f"x=(w-text_w)/2:y={card_y + 24}:{en}"
+    )
+
+    for idx, line in enumerate(lines):
+        f = WORK / f"hook_line_{idx}.txt"
+        f.write_text(line, encoding="utf-8")
+        ly = card_y + card_pad_top + idx * line_h
+        parts.append(
+            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize=52:"
+            f"fontcolor=white:borderw=4:bordercolor=black:shadowx=3:shadowy=3:"
+            f"shadowcolor=black@0.85:x=(w-text_w)/2:y={ly}:{en}"
+        )
+    return ",".join(parts)
+
+
+def _chunk_color(chunk: str, hook_words: set) -> str:
+    """Gold for numbers, electric cyan for key topic/impact words, crisp white otherwise."""
+    if any(ch.isdigit() for ch in chunk):
+        return ACCENT_GOLD
+    tokens = [re.sub(r"[^A-Z0-9]", "", w) for w in chunk.split()]
+    if any(tok and (tok in IMPACT_WORDS or tok in hook_words) for tok in tokens):
+        return ACCENT_CYAN
+    return "white"
+
+
+def caption_filters(i: int, text: str, length: float, hook: str = "", min_start: float = 0.0) -> str:
+    """Bold kinetic captions: 2-3 uppercase words at a time in the clean lower-middle safe zone.
+    Numbers glow solar gold, key topic/impact words glow electric cyan."""
     words = text.upper().split()
     chunks, cur = [], []
     for w in words:
-        if cur and (len(cur) >= 3 or len(" ".join(cur + [w])) > 14):
+        if cur and (len(cur) >= 3 or len(" ".join(cur + [w])) > 15):
             chunks.append(" ".join(cur))
             cur = []
         cur.append(w)
     if cur:
         chunks.append(" ".join(cur))
 
-    speech = max(length - 0.25, 0.5)
+    hook_words = {re.sub(r"[^A-Z0-9]", "", w) for w in hook.upper().split() if len(w) >= 4}
+    speech = max(length - 0.14, 0.4)
     total = sum(len(c) for c in chunks) or 1
     t, parts = 0.0, []
     for k, chunk in enumerate(chunks):
         dur = speech * len(chunk) / total
-        f = WORK / f"cap{i}_{k}.txt"
-        f.write_text(chunk)
         end = length if k == len(chunks) - 1 else t + dur
-        if any(ch.isdigit() for ch in chunk):
-            color = "0xFFD54A"
-        elif k == len(chunks) - 1:
-            color = "0xE8332A"
-        else:
-            color = "white"
-        parts.append(
-            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize={VIDEO_W // 11}:"
-            f"fontcolor={color}:borderw=7:bordercolor=black:shadowx=3:shadowy=3:"
-            "shadowcolor=black@0.7:x=(w-text_w)/2:y=h*0.26:"
-            f"enable='between(t,{t:.2f},{end:.2f})'"
-        )
+        vis_start = max(t, min_start)
         t += dur
+        if end <= vis_start + 0.05:
+            continue
+        f = WORK / f"cap{i}_{k}.txt"
+        f.write_text(chunk, encoding="utf-8")
+        color = _chunk_color(chunk, hook_words)
+        parts.append(
+            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize={VIDEO_W // 12}:"
+            f"fontcolor={color}:borderw=5:bordercolor=black:shadowx=3:shadowy=3:"
+            f"shadowcolor=black@0.8:box=1:boxcolor={CARD_NAVY}@0.48:boxborderw=10:"
+            f"x=(w-text_w)/2:y=h*0.60:"
+            f"enable='between(t,{vis_start:.2f},{end:.2f})'"
+        )
     return ",".join(parts)
 
 
-def render_scene(i: int, scene: dict, cast: dict) -> Path:
+def _motion_params(i: int):
+    """Alternate 4 camera drift styles so every scene feels dynamic."""
+    moves = [
+        (0.20, 0.80, 0.35, 0.55),  # left -> right + subtle down
+        (0.80, 0.20, 0.60, 0.35),  # right -> left + subtle up
+        (0.50, 0.50, 0.15, 0.85),  # vertical tilt down
+        (0.75, 0.25, 0.20, 0.75),  # diagonal glide
+    ]
+    return moves[i % len(moves)]
+
+
+def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
+                 hook: str, label: str) -> Path:
     audio, clip, out = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
 
     speaker = scene.get("speaker", "narrator")
     make_voice(scene["text"], audio, speaker, cast.get(speaker))
-    length = duration(audio) + 0.2
+    length = max(duration(audio) + 0.12, 0.5)
 
-    queries = [scene["visual"], scene.get("visual_alt") or scene["visual"].split()[-1],
-               scene["visual"].split()[-1], "abstract background"]
+    queries = [
+        scene["visual"],
+        scene.get("visual_alt") or scene["visual"].split()[-1],
+        scene["visual"].split()[-1],
+        "deep space stars",
+        "earth from space",
+    ]
     if not any(get_clip(q, clip, length) for q in queries):
         raise RuntimeError(f"No footage found for scene {i}")
 
     start = random.uniform(0, max(0.0, duration(clip) - length))
-    a, b = (0.30, 0.70) if i % 2 == 0 else (0.70, 0.30)  # slow pan, alternating
+    ax, bx, ay, by = _motion_params(i)
     mark = WORK / "mark.txt"
-    mark.write_text(CHANNEL)
+    mark.write_text(CHANNEL, encoding="utf-8")
+
+    # Stepped scene progress bar inside safe top zone (width is fixed per scene — crash-safe)
+    track_x = 90
+    track_w = VIDEO_W - track_x * 2
+    fill_w = max(int(track_w * (i + 1) / max(total_scenes, 1)), 18)
+
+    scale_w = int(VIDEO_W * 1.20)
+    scale_h = int(VIDEO_H * 1.20)
+    overlays = []
+    if i == 0:
+        overlays.append(hook_card_filters(hook, label, length))
+        caps = caption_filters(i, scene["text"], length, hook=hook, min_start=min(HOOK_CARD_SECS, length))
+    else:
+        caps = caption_filters(i, scene["text"], length, hook=hook, min_start=0.0)
+    if caps:
+        overlays.append(caps)
+
     vf = (
-        f"scale=-2:{VIDEO_H + 230},scale=w='if(lt(iw,{VIDEO_W}),{VIDEO_W},iw)':h=-2:flags=lanczos,"
-        f"crop={VIDEO_W}:{VIDEO_H}:x='(iw-ow)*({a}+({b}-{a})*t/{length:.2f})':y='(ih-oh)/2',"
-        "eq=contrast=1.14:saturation=1.12:gamma=0.97:brightness=-0.03,unsharp=5:5:0.8:5:5:0.0,"
-        "colorbalance=rs=-0.03:gs=0.00:bs=0.08:rh=0.02:bh=-0.04,"
-        "vignette=angle=PI/3.5,setsar=1,fps=30,"
-        f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize={VIDEO_W // 30}:"
-        "fontcolor=white@0.6:x=(w-text_w)/2:y=100,"
-        + caption_filters(i, scene["text"], length)
+        f"scale=w={scale_w}:h={scale_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={VIDEO_W}:{VIDEO_H}:"
+        f"x='(iw-ow)*({ax}+({bx}-{ax})*min(t/{length:.2f},1))':"
+        f"y='(ih-oh)*({ay}+({by}-{ay})*min(t/{length:.2f},1))',"
+        "eq=contrast=1.18:saturation=1.18:gamma=0.96:brightness=-0.02,"
+        "unsharp=5:5:0.85:5:5:0.0,"
+        "colorbalance=rs=-0.02:gs=0.00:bs=0.06:rh=0.02:bh=-0.02,"
+        "vignette=angle=PI/3.6,setsar=1,fps=30,"
+        # Subtle brand pill near top safe zone
+        f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize=22:"
+        f"fontcolor=white@0.85:box=1:boxcolor={CARD_NAVY}@0.50:boxborderw=8:"
+        "x=(w-text_w)/2:y=86,"
+        # Sleek cyan progress bar under brand pill
+        f"drawbox=x={track_x}:y=128:w={track_w}:h=4:color=white@0.20:t=fill,"
+        f"drawbox=x={track_x}:y=128:w={fill_w}:h=4:color={ACCENT_CYAN}@0.95:t=fill"
     )
+    if overlays:
+        vf += "," + ",".join(overlays)
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}",
          "-i", str(clip), "-i", str(audio), "-t", f"{length:.2f}", "-vf", vf,
          "-af", "apad", "-map", "0:v", "-map", "1:a", "-r", "30", "-c:v", "libx264",
-         "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
+         "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)],
         check=True,
     )
@@ -331,49 +502,75 @@ def concat(parts: list) -> Path:
     return final
 
 
-# Original eerie score made from scratch: a slow dark drone plus an opening low thud.
-PAD = ("0.16*sin(2*PI*44*t)+0.12*sin(2*PI*44.6*t)"
-       "+0.09*sin(2*PI*66*t)*(0.7+0.3*sin(2*PI*0.09*t))"
-       "+0.06*sin(2*PI*93.2*t)*(0.5+0.5*sin(2*PI*0.06*t+1))"
-       "+0.04*sin(2*PI*123.5*t)*(0.4+0.6*sin(2*PI*0.04*t+2))")
-BOOM = "0.9*sin(2*PI*(22+90*exp(-5*t))*t)*exp(-2.5*t)"
+# Warm, wondrous cosmic ambient pad (A-minor/add9 chord) + subtle opening pulse
+# Replaces the old dark horror drone so factual space/Earth Reels feel cinematic and uplifting.
+PAD = (
+    "0.11*sin(2*PI*110*t)*(0.75+0.25*sin(2*PI*0.11*t))"
+    "+0.08*sin(2*PI*164.81*t)*(0.7+0.3*sin(2*PI*0.08*t+0.8))"
+    "+0.06*sin(2*PI*220*t)*(0.65+0.35*sin(2*PI*0.14*t+1.6))"
+    "+0.04*sin(2*PI*246.94*t)*(0.5+0.5*sin(2*PI*0.06*t+2.4))"
+    "+0.03*sin(2*PI*329.63*t)*(0.5+0.5*sin(2*PI*0.09*t+0.4))"
+)
+PULSE = "0.55*sin(2*PI*(55+110*exp(-4*t))*t)*exp(-3.2*t)"
 
 
-def finish(src: Path, dst: Path) -> None:
-    """Final pass: voice polish, eerie music that ducks under the voice, 720p, small file."""
-    dur = duration(src)
+def _atempo_chain(speed: float) -> str:
+    """Build valid ffmpeg atempo filter chain for any speedup factor >= 1.0."""
+    filters = []
+    remaining = speed
+    while remaining > 2.0:
+        filters.append("atempo=2.0")
+        remaining /= 2.0
+    if abs(remaining - 1.0) > 0.005:
+        filters.append(f"atempo={remaining:.4f}")
+    return ",".join(filters)
+
+
+def finish(src: Path, dst: Path) -> float:
+    """Final pass: strict under-30s cap, voice polish, warm cosmic pad ducked under voice, 720p < 5 MB."""
+    raw_dur = duration(src)
+    speed = raw_dur / MAX_DURATION if raw_dur > MAX_DURATION else 1.0
+    out_dur = raw_dur / speed
+    if speed > 1.0:
+        print(f"Trimming pace from {raw_dur:.2f}s -> {out_dur:.2f}s (speed {speed:.2f}x) to stay under 30s")
+
+    tempo_prefix = f"{_atempo_chain(speed)}," if speed > 1.0 else ""
+    pts_prefix = f"setpts=PTS/{speed:.4f}," if speed > 1.0 else ""
+
     audio_graph = (
-        "[0:a]highpass=f=60,equalizer=f=130:t=q:w=1.2:g=2.5,equalizer=f=3200:t=q:w=1:g=1.5,"
-        "acompressor=threshold=0.08:ratio=3:attack=5:release=150:makeup=2,"
-        "aecho=0.85:0.5:40|85:0.22|0.10,asplit=2[vo][vsc];"
-        f"[1:a]lowpass=f=450,aecho=0.8:0.88:600|1000:0.35|0.22,volume=0.18,"
-        f"afade=t=in:d=2,afade=t=out:st={max(dur - 2.5, 0):.2f}:d=2.5,"
+        f"[0:a]{tempo_prefix}highpass=f=70,equalizer=f=150:t=q:w=1.2:g=2.0,"
+        "equalizer=f=3400:t=q:w=1:g=2.0,"
+        "acompressor=threshold=0.09:ratio=3:attack=5:release=140:makeup=2,"
+        "asplit=2[vo][vsc];"
+        f"[1:a]lowpass=f=720,aecho=0.8:0.82:360|680:0.28|0.18,volume=0.16,"
+        f"afade=t=in:d=1.2,afade=t=out:st={max(out_dur - 1.8, 0):.2f}:d=1.8,"
         "aformat=channel_layouts=stereo[pad];"
-        "[2:a]lowpass=f=200,volume=0.7,aformat=channel_layouts=stereo[boom];"
-        "[pad][vsc]sidechaincompress=threshold=0.03:ratio=10:attack=15:release=450[duck];"
+        "[2:a]lowpass=f=280,volume=0.45,aformat=channel_layouts=stereo[pulse];"
+        "[pad][vsc]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=400[duck];"
         "[vo]aformat=channel_layouts=stereo[vos];"
-        "[vos][duck][boom]amix=inputs=3:duration=first:normalize=0,"
+        "[vos][duck][pulse]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=9[aout];"
-        "[0:v]fps=30,format=yuv420p[vout]"
+        f"[0:v]{pts_prefix}fps=30,format=yuv420p[vout]"
     )
-    total_kbps = int(MAX_BYTES * 8 / dur / 1000)
+    total_kbps = int(MAX_BYTES * 8 / out_dur / 1000)
     for share in (1.0, 0.85, 0.7, 0.55):
         vk = max(int(total_kbps * share) - 80, 150)
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
-             "-f", "lavfi", "-i", f"aevalsrc={PAD}:s=44100:d={dur:.2f}",
-             "-f", "lavfi", "-i", f"aevalsrc={BOOM}:s=44100:d=2",
+             "-f", "lavfi", "-i", f"aevalsrc={PAD}:s=44100:d={out_dur:.2f}",
+             "-f", "lavfi", "-i", f"aevalsrc={PULSE}:s=44100:d=1.4",
              "-filter_complex", audio_graph, "-map", "[vout]", "-map", "[aout]",
              "-c:v", "libx264", "-preset", "slow", "-b:v", f"{vk}k", "-g", "60", "-bf", "2",
              "-fps_mode", "cfr",
              "-maxrate", f"{int(vk * 1.25)}k", "-bufsize", f"{vk * 2}k",
              "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", "30",
              "-c:a", "aac", "-b:a", "80k", "-ar", "44100",
-             "-movflags", "+faststart", "-use_editlist", "0", "-t", f"{dur:.2f}", str(dst)],
+             "-movflags", "+faststart", "-use_editlist", "0", "-t", f"{out_dur:.2f}", str(dst)],
             check=True,
         )
         if dst.stat().st_size < MAX_BYTES:
-            return
+            return out_dur
+    return out_dur
 
 
 def main() -> None:
@@ -381,6 +578,8 @@ def main() -> None:
     script_file = os.environ.get("SCRIPT_FILE", "").strip()
     if script_file:  # render a story you wrote yourself
         script = json.loads(Path(script_file).read_text(encoding="utf-8"))
+        script["hook"] = _clean_hook(script.get("hook", ""), script.get("title", ""))
+        script["label"] = _clean_label(script.get("label", "SPACE FACT"))
         print("Using script file:", script_file)
     else:
         script = generate_script(history)
@@ -390,33 +589,47 @@ def main() -> None:
             s["speaker"] = role
         print("Narrator voice role:", role)
     print("Topic:", script["topic"])
+    print("Hook:", script["hook"])
 
     cast = build_cast(script, history)
     print("Cast:", cast)
-    parts = [render_scene(i, s, cast) for i, s in enumerate(script["scenes"])]
+    scenes = script["scenes"]
+    parts = [
+        render_scene(i, len(scenes), s, cast, script["hook"], script["label"])
+        for i, s in enumerate(scenes)
+    ]
     final = concat(parts)
 
     out = Path("out")
     out.mkdir(exist_ok=True)
-    finish(final, out / "short.mp4")
-    title = f"{script['title']} #Shorts"
+    final_dur = finish(final, out / "short.mp4")
+
+    raw_title = re.sub(r"\s*#shorts\b", "", script["title"], flags=re.I).strip()
+    title = f"{raw_title} #Shorts"
     hashtags = build_hashtags(script)
-    ending = "Follow for a new space fact every day."
+    question = script.get("question", "").strip()
+    ending = "Follow for 1 mind-bending space & Earth fact daily."
+    desc_lines = [script["description"]]
+    if question:
+        desc_lines.append(question)
+    desc_lines.append(ending)
+    desc_lines.append(" ".join(hashtags))
+    description_body = "\n\n".join(desc_lines) + "\n"
+
     (out / "title.txt").write_text(title)
-    (out / "description.txt").write_text(
-        f"{script['description']}\n\n{ending}\n\n{' '.join(hashtags)}\n"
-    )
+    (out / "description.txt").write_text(description_body)
     (out / "notes.txt").write_text(
         f"TITLE (copy this):\n{title}\n\n"
-        f"DESCRIPTION (copy this):\n{script['description']}\n\n{ending}\n\n{' '.join(hashtags)}\n"
+        f"DESCRIPTION (copy this):\n{description_body}"
     )
 
-    entry = {"topic": script["topic"], "title": script["title"], "cast": cast}
+    entry = {"topic": script["topic"], "title": raw_title, "hook": script["hook"], "cast": cast}
     if "episode" in script:
         entry["episode"] = script["episode"]
         entry["summary"] = script.get("summary", "")
     history.append(entry)
     HISTORY.write_text(json.dumps(history, indent=2))
+    print("Duration:", f"{final_dur:.2f}s")
     print("Hashtags:", " ".join(hashtags))
     print("Saved out/short.mp4")
 
