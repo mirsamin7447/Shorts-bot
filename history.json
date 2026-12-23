@@ -549,5 +549,16 @@
     "cast": {
       "narrator": "Charon"
     }
+  },
+  {
+    "topic": "The Glass Rain of HD 189733b",
+    "title": "THE HORROR OF GLASS RAIN",
+    "hook": "KAANCH KI BAARISH",
+    "lang": "mix",
+    "voice_role": "female",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
