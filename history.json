@@ -560,5 +560,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "The Microscopic Sun Scale",
+    "title": "If the Sun Were the Size of a Cell",
+    "hook": "SUN SHRUNK TO A CELL",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
