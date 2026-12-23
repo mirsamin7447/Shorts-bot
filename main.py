@@ -229,8 +229,29 @@ def series_position(history: list):
     return n, last, bible
 
 
+def _norm_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def _is_duplicate(topic: str, title: str, history: list) -> bool:
+    """Return True if topic or title matches or heavily overlaps any past entry in history."""
+    nt, nl = _norm_text(topic), _norm_text(title)
+    seen_topics = {_norm_text(h.get("topic", "")) for h in history if h.get("topic")}
+    seen_titles = {_norm_text(h.get("title", "")) for h in history if h.get("title")}
+    if (nt and nt in seen_topics) or (nl and nl in seen_titles):
+        return True
+    t_words = set(nt.split())
+    for old in seen_topics:
+        o_words = set(old.split())
+        if len(t_words) >= 3 and len(o_words) >= 3:
+            overlap = len(t_words & o_words) / max(len(t_words | o_words), 1)
+            if overlap >= 0.7:
+                return True
+    return False
+
+
 def generate_script(history: list, lang: str = "en") -> dict:
-    used = [h["topic"] for h in history[-60:]]
+    used = [h["topic"] for h in history if h.get("topic")]
     fmt = pick_format()
     series = series_position(history)
     if series:
@@ -344,10 +365,29 @@ def generate_script(history: list, lang: str = "en") -> dict:
             '"saturn rings space", "sun solar flare", "deep ocean underwater", "earth orbit night", "nebula stars"), '
             '"visual_alt": 1-2 simple backup space/Earth words such as "galaxy" or "earth space"}.'
         )
-    raw = ask_ai(prompt)
-    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
-    data = json.loads(raw)
-    assert 4 <= len(data["scenes"]) <= 10, "unexpected scene count"
+    rejected = []
+    data = None
+    for attempt in range(1, 4):
+        attempt_prompt = prompt
+        if rejected:
+            attempt_prompt += (
+                f"\n\nCRITICAL RETRY: Do NOT use or paraphrase these already-covered topics/titles: {rejected}. "
+                "Pick a completely different space or Earth fact."
+            )
+        raw = ask_ai(attempt_prompt)
+        raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
+        candidate = json.loads(raw)
+        assert 4 <= len(candidate["scenes"]) <= 10, "unexpected scene count"
+        cand_topic = candidate.get("topic", "")
+        cand_title = _clean_title_text(candidate.get("title", ""))
+        if _is_duplicate(cand_topic, cand_title, history):
+            print(f"Attempt {attempt} produced duplicate topic/title ({cand_topic!r} / {cand_title!r}); retrying...")
+            rejected.append(f"{cand_topic} / {cand_title}")
+            continue
+        data = candidate
+        break
+    if data is None:
+        raise RuntimeError(f"Gemini kept repeating past topics after 3 attempts: {rejected}")
     if lang == "mix":
         for field in ("title", "hook", "label"):
             if NON_LATIN_RE.search(data.get(field, "")):
