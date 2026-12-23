@@ -60,16 +60,28 @@ jobs:
           gh release create "short-${{ github.run_number }}" out/short.mp4 \
             --title "$(cat out/title.txt)" --notes-file out/notes.txt
 
-      - name: Tell Make.com to upload it to YouTube
+      - name: Upload directly to YouTube (with AI label)
+        id: youtube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY: public
+        run: python upload_youtube.py
+
+      - name: Tell Make.com to upload (Instagram / Facebook)
         env:
           HOOK: ${{ secrets.MAKE_WEBHOOK_URL }}
+          YT_UPLOADED: ${{ steps.youtube.outputs.youtube_uploaded }}
+          YT_URL: ${{ steps.youtube.outputs.youtube_url }}
         run: |
           if [ -z "$HOOK" ]; then echo "No MAKE_WEBHOOK_URL set, skipping upload"; exit 0; fi
           jq -n \
             --arg url "https://github.com/${{ github.repository }}/releases/download/short-${{ github.run_number }}/short.mp4" \
-            --rawfile title out/title.txt \
-            --rawfile description out/description.txt \
-            '{url: $url, title: $title, description: $description}' \
+            --arg yt_uploaded "${YT_UPLOADED:-false}" \
+            --arg yt_url "${YT_URL:-}" \
+            --slurpfile meta out/meta.json \
+            '$meta[0] + {url: $url, description: $meta[0].yt_description, youtube_uploaded: ($yt_uploaded == "true"), youtube_url: $yt_url}' \
           | curl -fsS -X POST -H "Content-Type: application/json" -d @- "$HOOK"
 
       - name: Save topic history
