@@ -571,5 +571,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Earth Water Marble Scale",
+    "title": "Earth Ka Saara Paani Ek Kanchi Jitna?",
+    "hook": "ZAMEEN VS SAMUNDAR SCALE",
+    "lang": "mix",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
