@@ -154,7 +154,25 @@ def pick_voice_role(lang: str, history: list) -> str:
     return NARRATOR_BY_SLOT.get(datetime.now(timezone.utc).hour, "narrator")
 
 
-def build_hashtags(script: dict, lang: str = "en") -> list:
+def _clean_markdown(text: str) -> str:
+    """Strip stray Markdown emphasis markers and normalize whitespace."""
+    cleaned = (text or "").replace("**", "").replace("__", "").replace("`", "")
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    return cleaned.strip()
+
+
+def _clean_title_text(raw_title: str) -> str:
+    """Sanitize generated video titles (strip leading '/', markdown '**', #Shorts, trailing period)."""
+    t = _clean_markdown(raw_title)
+    t = t.lstrip("/").strip()
+    t = re.sub(r"\s*#shorts\b", "", t, flags=re.I).strip()
+    t = re.sub(r"\s+", " ", t).strip()
+    if t.endswith(".") and not t.endswith("..."):
+        t = t[:-1].rstrip()
+    return t
+
+
+def build_hashtags(script: dict, lang: str = "en", final_tag: str = "#Shorts") -> list:
     """2-3 story hashtags from the script, then general ones, capped at MAX_HASHTAGS, no duplicates."""
     topic = [clean_tag(t) for t in script.get("hashtags", []) if clean_tag(t)]
     if not topic:  # fallback for scripts without a hashtags list
@@ -164,7 +182,11 @@ def build_hashtags(script: dict, lang: str = "en") -> list:
     for t in topic[:3] + general:
         if t.lower() not in [x.lower() for x in tags]:
             tags.append(t)
-    return [f"#{t}" for t in tags[: MAX_HASHTAGS - 1]] + ["#Shorts"]
+    limit = MAX_HASHTAGS - 1 if final_tag else MAX_HASHTAGS
+    result = [f"#{t}" for t in tags[:limit]]
+    if final_tag:
+        result.append(final_tag)
+    return result
 
 
 def _clean_hook(raw_hook: str, fallback_title: str) -> str:
@@ -440,307 +462,4 @@ def hook_card_filters(hook: str, label: str, length: float) -> str:
     lbl_file.write_text(label_text, encoding="utf-8")
     parts.append(
         f"drawtext=fontfile={FONT}:textfile={lbl_file}:expansion=none:fontsize=22:"
-        f"fontcolor={ACCENT_GOLD}:shadowx=2:shadowy=2:shadowcolor=black@0.8:"
-        f"x=(w-text_w)/2:y={card_y + 24}:{en}"
-    )
-
-    for idx, line in enumerate(lines):
-        f = WORK / f"hook_line_{idx}.txt"
-        f.write_text(line, encoding="utf-8")
-        ly = card_y + card_pad_top + idx * line_h
-        parts.append(
-            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize=52:"
-            f"fontcolor=white:borderw=4:bordercolor=black:shadowx=3:shadowy=3:"
-            f"shadowcolor=black@0.85:x=(w-text_w)/2:y={ly}:{en}"
-        )
-    return ",".join(parts)
-
-
-def _chunk_color(chunk: str, hook_words: set) -> str:
-    """Gold for numbers, electric cyan for key topic/impact words, crisp white otherwise."""
-    if any(ch.isdigit() for ch in chunk):
-        return ACCENT_GOLD
-    tokens = [re.sub(r"[^A-Z0-9]", "", w) for w in chunk.split()]
-    if any(tok and (tok in IMPACT_WORDS or tok in hook_words) for tok in tokens):
-        return ACCENT_CYAN
-    return "white"
-
-
-def caption_filters(i: int, text: str, length: float, hook: str = "", min_start: float = 0.0) -> str:
-    """Bold kinetic captions: 2-3 uppercase words at a time in the clean lower-middle safe zone.
-    Numbers glow solar gold, key topic/impact words glow electric cyan."""
-    words = text.upper().split()
-    chunks, cur = [], []
-    for w in words:
-        if cur and (len(cur) >= 3 or len(" ".join(cur + [w])) > 15):
-            chunks.append(" ".join(cur))
-            cur = []
-        cur.append(w)
-    if cur:
-        chunks.append(" ".join(cur))
-
-    hook_words = {re.sub(r"[^A-Z0-9]", "", w) for w in hook.upper().split() if len(w) >= 4}
-    speech = max(length - 0.14, 0.4)
-    total = sum(len(c) for c in chunks) or 1
-    t, parts = 0.0, []
-    for k, chunk in enumerate(chunks):
-        dur = speech * len(chunk) / total
-        end = length if k == len(chunks) - 1 else t + dur
-        vis_start = max(t, min_start)
-        t += dur
-        if end <= vis_start + 0.05:
-            continue
-        f = WORK / f"cap{i}_{k}.txt"
-        f.write_text(chunk, encoding="utf-8")
-        color = _chunk_color(chunk, hook_words)
-        parts.append(
-            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize={VIDEO_W // 12}:"
-            f"fontcolor={color}:borderw=5:bordercolor=black:shadowx=3:shadowy=3:"
-            f"shadowcolor=black@0.8:box=1:boxcolor={CARD_NAVY}@0.48:boxborderw=10:"
-            f"x=(w-text_w)/2:y=h*0.60:"
-            f"enable='between(t,{vis_start:.2f},{end:.2f})'"
-        )
-    return ",".join(parts)
-
-
-def _motion_params(i: int):
-    """Alternate 4 camera drift styles so every scene feels dynamic."""
-    moves = [
-        (0.20, 0.80, 0.35, 0.55),  # left -> right + subtle down
-        (0.80, 0.20, 0.60, 0.35),  # right -> left + subtle up
-        (0.50, 0.50, 0.15, 0.85),  # vertical tilt down
-        (0.75, 0.25, 0.20, 0.75),  # diagonal glide
-    ]
-    return moves[i % len(moves)]
-
-
-def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
-                 hook: str, label: str, lang: str = "en") -> Path:
-    audio, clip, out = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
-
-    speaker = scene.get("speaker", "narrator")
-    spoken = (scene.get("tts_text") or scene["text"]).strip()
-    tts_lang = "hi" if lang == "mix" else "en"
-    make_voice(spoken, audio, speaker, cast.get(speaker), lang=tts_lang)
-    length = max(duration(audio) + 0.12, 0.5)
-
-    queries = [
-        scene["visual"],
-        scene.get("visual_alt") or scene["visual"].split()[-1],
-        scene["visual"].split()[-1],
-        "deep space stars",
-        "earth from space",
-    ]
-    if not any(get_clip(q, clip, length) for q in queries):
-        raise RuntimeError(f"No footage found for scene {i}")
-
-    start = random.uniform(0, max(0.0, duration(clip) - length))
-    ax, bx, ay, by = _motion_params(i)
-    mark = WORK / "mark.txt"
-    mark.write_text(CHANNEL, encoding="utf-8")
-
-    # Stepped scene progress bar inside safe top zone (width is fixed per scene — crash-safe)
-    track_x = 90
-    track_w = VIDEO_W - track_x * 2
-    fill_w = max(int(track_w * (i + 1) / max(total_scenes, 1)), 18)
-
-    scale_w = int(VIDEO_W * 1.20)
-    scale_h = int(VIDEO_H * 1.20)
-    overlays = []
-    if i == 0:
-        overlays.append(hook_card_filters(hook, label, length))
-        caps = caption_filters(i, scene["text"], length, hook=hook, min_start=min(HOOK_CARD_SECS, length))
-    else:
-        caps = caption_filters(i, scene["text"], length, hook=hook, min_start=0.0)
-    if caps:
-        overlays.append(caps)
-
-    vf = (
-        f"scale=w={scale_w}:h={scale_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={VIDEO_W}:{VIDEO_H}:"
-        f"x='(iw-ow)*({ax}+({bx}-{ax})*min(t/{length:.2f},1))':"
-        f"y='(ih-oh)*({ay}+({by}-{ay})*min(t/{length:.2f},1))',"
-        "eq=contrast=1.18:saturation=1.18:gamma=0.96:brightness=-0.02,"
-        "unsharp=5:5:0.85:5:5:0.0,"
-        "colorbalance=rs=-0.02:gs=0.00:bs=0.06:rh=0.02:bh=-0.02,"
-        "vignette=angle=PI/3.6,setsar=1,fps=30,"
-        # Subtle brand pill near top safe zone
-        f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize=22:"
-        f"fontcolor=white@0.85:box=1:boxcolor={CARD_NAVY}@0.50:boxborderw=8:"
-        "x=(w-text_w)/2:y=86,"
-        # Sleek cyan progress bar under brand pill
-        f"drawbox=x={track_x}:y=128:w={track_w}:h=4:color=white@0.20:t=fill,"
-        f"drawbox=x={track_x}:y=128:w={fill_w}:h=4:color={ACCENT_CYAN}@0.95:t=fill"
-    )
-    if overlays:
-        vf += "," + ",".join(overlays)
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}",
-         "-i", str(clip), "-i", str(audio), "-t", f"{length:.2f}", "-vf", vf,
-         "-af", "apad", "-map", "0:v", "-map", "1:a", "-r", "30", "-c:v", "libx264",
-         "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)],
-        check=True,
-    )
-    return out
-
-
-def concat(parts: list) -> Path:
-    lst = WORK / "list.txt"
-    lst.write_text("".join(f"file '{p.name}'\n" for p in parts))
-    final = WORK / "final.mp4"
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
-         "-i", str(lst), "-c", "copy", str(final)],
-        check=True,
-    )
-    return final
-
-
-# Warm, wondrous cosmic ambient pad (A-minor/add9 chord) + subtle opening pulse
-# Replaces the old dark horror drone so factual space/Earth Reels feel cinematic and uplifting.
-PAD = (
-    "0.11*sin(2*PI*110*t)*(0.75+0.25*sin(2*PI*0.11*t))"
-    "+0.08*sin(2*PI*164.81*t)*(0.7+0.3*sin(2*PI*0.08*t+0.8))"
-    "+0.06*sin(2*PI*220*t)*(0.65+0.35*sin(2*PI*0.14*t+1.6))"
-    "+0.04*sin(2*PI*246.94*t)*(0.5+0.5*sin(2*PI*0.06*t+2.4))"
-    "+0.03*sin(2*PI*329.63*t)*(0.5+0.5*sin(2*PI*0.09*t+0.4))"
-)
-PULSE = "0.55*sin(2*PI*(55+110*exp(-4*t))*t)*exp(-3.2*t)"
-
-
-def _atempo_chain(speed: float) -> str:
-    """Build valid ffmpeg atempo filter chain for any speedup factor >= 1.0."""
-    filters = []
-    remaining = speed
-    while remaining > 2.0:
-        filters.append("atempo=2.0")
-        remaining /= 2.0
-    if abs(remaining - 1.0) > 0.005:
-        filters.append(f"atempo={remaining:.4f}")
-    return ",".join(filters)
-
-
-def finish(src: Path, dst: Path) -> float:
-    """Final pass: strict under-30s cap, voice polish, warm cosmic pad ducked under voice, 720p < 5 MB."""
-    raw_dur = duration(src)
-    speed = raw_dur / MAX_DURATION if raw_dur > MAX_DURATION else 1.0
-    out_dur = raw_dur / speed
-    if speed > 1.0:
-        print(f"Trimming pace from {raw_dur:.2f}s -> {out_dur:.2f}s (speed {speed:.2f}x) to stay under 30s")
-
-    tempo_prefix = f"{_atempo_chain(speed)}," if speed > 1.0 else ""
-    pts_prefix = f"setpts=PTS/{speed:.4f}," if speed > 1.0 else ""
-
-    audio_graph = (
-        f"[0:a]{tempo_prefix}highpass=f=70,equalizer=f=150:t=q:w=1.2:g=2.0,"
-        "equalizer=f=3400:t=q:w=1:g=2.0,"
-        "acompressor=threshold=0.09:ratio=3:attack=5:release=140:makeup=2,"
-        "asplit=2[vo][vsc];"
-        f"[1:a]lowpass=f=720,aecho=0.8:0.82:360|680:0.28|0.18,volume=0.16,"
-        f"afade=t=in:d=1.2,afade=t=out:st={max(out_dur - 1.8, 0):.2f}:d=1.8,"
-        "aformat=channel_layouts=stereo[pad];"
-        "[2:a]lowpass=f=280,volume=0.45,aformat=channel_layouts=stereo[pulse];"
-        "[pad][vsc]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=400[duck];"
-        "[vo]aformat=channel_layouts=stereo[vos];"
-        "[vos][duck][pulse]amix=inputs=3:duration=first:normalize=0,"
-        "loudnorm=I=-14:TP=-1.5:LRA=9[aout];"
-        f"[0:v]{pts_prefix}fps=30,format=yuv420p[vout]"
-    )
-    total_kbps = int(MAX_BYTES * 8 / out_dur / 1000)
-    for share in (1.0, 0.85, 0.7, 0.55):
-        vk = max(int(total_kbps * share) - 80, 150)
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
-             "-f", "lavfi", "-i", f"aevalsrc={PAD}:s=44100:d={out_dur:.2f}",
-             "-f", "lavfi", "-i", f"aevalsrc={PULSE}:s=44100:d=1.4",
-             "-filter_complex", audio_graph, "-map", "[vout]", "-map", "[aout]",
-             "-c:v", "libx264", "-preset", "slow", "-b:v", f"{vk}k", "-g", "60", "-bf", "2",
-             "-fps_mode", "cfr",
-             "-maxrate", f"{int(vk * 1.25)}k", "-bufsize", f"{vk * 2}k",
-             "-pix_fmt", "yuv420p", "-profile:v", "high", "-r", "30",
-             "-c:a", "aac", "-b:a", "80k", "-ar", "44100",
-             "-movflags", "+faststart", "-use_editlist", "0", "-t", f"{out_dur:.2f}", str(dst)],
-            check=True,
-        )
-        if dst.stat().st_size < MAX_BYTES:
-            return out_dur
-    return out_dur
-
-
-def main() -> None:
-    history = json.loads(HISTORY.read_text()) if HISTORY.exists() else []
-    script_file = os.environ.get("SCRIPT_FILE", "").strip()
-    if script_file:  # render a story you wrote yourself
-        script = json.loads(Path(script_file).read_text(encoding="utf-8"))
-        lang = script.get("lang", "en")
-        script["hook"] = _clean_hook(script.get("hook", ""), script.get("title", ""))
-        script["label"] = _clean_label(script.get("label", "SPACE RAAZ" if lang == "mix" else "SPACE FACT"))
-        print("Using script file:", script_file)
-    else:
-        lang = pick_lang(history)
-        script = generate_script(history, lang=lang)
-    role = pick_voice_role(lang, history)
-    if not SERIES_ON:  # factual reels: one narrator per video, rotating male & female for mix
-        for s in script["scenes"]:
-            s["speaker"] = role
-        print(f"Language mode: {lang} | Narrator role: {role}")
-    print("Topic:", script["topic"])
-    print("Hook:", script["hook"])
-
-    cast = build_cast(script, history)
-    print("Cast:", cast)
-    scenes = script["scenes"]
-    parts = [
-        render_scene(i, len(scenes), s, cast, script["hook"], script["label"], lang=lang)
-        for i, s in enumerate(scenes)
-    ]
-    final = concat(parts)
-
-    out = Path("out")
-    out.mkdir(exist_ok=True)
-    final_dur = finish(final, out / "short.mp4")
-
-    raw_title = re.sub(r"\s*#shorts\b", "", script["title"], flags=re.I).strip()
-    title = f"{raw_title} #Shorts"
-    hashtags = build_hashtags(script, lang=lang)
-    question = script.get("question", "").strip()
-    ending = (
-        "Roz 1 naya space aur Earth fact ke liye follow karein."
-        if lang == "mix"
-        else "Follow for 1 mind-bending space & Earth fact daily."
-    )
-    desc_lines = [script["description"]]
-    if question:
-        desc_lines.append(question)
-    desc_lines.append(ending)
-    desc_lines.append(" ".join(hashtags))
-    description_body = "\n\n".join(desc_lines) + "\n"
-
-    (out / "title.txt").write_text(title)
-    (out / "description.txt").write_text(description_body)
-    (out / "notes.txt").write_text(
-        f"TITLE (copy this):\n{title}\n\n"
-        f"DESCRIPTION (copy this):\n{description_body}"
-    )
-
-    entry = {
-        "topic": script["topic"],
-        "title": raw_title,
-        "hook": script["hook"],
-        "lang": lang,
-        "voice_role": role,
-        "cast": cast,
-    }
-    if "episode" in script:
-        entry["episode"] = script["episode"]
-        entry["summary"] = script.get("summary", "")
-    history.append(entry)
-    HISTORY.write_text(json.dumps(history, indent=2))
-    print("Duration:", f"{final_dur:.2f}s")
-    print("Hashtags:", " ".join(hashtags))
-    print("Saved out/short.mp4")
-
-
-if __name__ == "__main__":
-    main()
+        f"
