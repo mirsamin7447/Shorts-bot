@@ -174,13 +174,14 @@ def _clean_title_text(raw_title: str) -> str:
 
 def build_hashtags(script: dict, lang: str = "en", final_tag: str = "#Shorts") -> list:
     """2-3 story hashtags from the script, then general ones, capped at MAX_HASHTAGS, no duplicates."""
+    reserved = {"#shorts", "#reels"}
     topic = [clean_tag(t) for t in script.get("hashtags", []) if clean_tag(t)]
     if not topic:  # fallback for scripts without a hashtags list
         topic = [clean_tag(t) for t in script.get("tags", []) if clean_tag(t)][:3]
     general = GENERAL_HASHTAGS_MIX if lang == "mix" else GENERAL_HASHTAGS
     tags = []
     for t in topic[:3] + general:
-        if t.lower() not in [x.lower() for x in tags]:
+        if t.lower() not in {x.lower() for x in tags} and f"#{t}".lower() not in reserved:
             tags.append(t)
     limit = MAX_HASHTAGS - 1 if final_tag else MAX_HASHTAGS
     result = [f"#{t}" for t in tags[:limit]]
@@ -724,7 +725,8 @@ def main() -> None:
     final_dur = finish(final, out / "short.mp4")
 
     raw_title = _clean_title_text(script["title"])
-    title = f"{raw_title} #Shorts"
+    max_raw = 100 - len(" #Shorts")
+    title = f"{raw_title[:max_raw].rstrip()} #Shorts"
     yt_hashtags = build_hashtags(script, lang=lang, final_tag="#Shorts")
     social_hashtags = build_hashtags(script, lang=lang, final_tag="#Reels")
     clean_desc = _clean_markdown(script.get("description", ""))
@@ -796,7 +798,7 @@ def main() -> None:
         entry["episode"] = script["episode"]
         entry["summary"] = script.get("summary", "")
     history.append(entry)
-    HISTORY.write_text(json.dumps(history, indent=2))
+    HISTORY.write_text(json.dumps(history, indent=2), encoding="utf-8")
     print("Duration:", f"{final_dur:.2f}s")
     print("YouTube Hashtags:", " ".join(yt_hashtags))
     print("Social Hashtags:", " ".join(social_hashtags))
