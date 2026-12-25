@@ -604,5 +604,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "The Dark Side Myth",
+    "title": "The Moon Has No Dark Side",
+    "hook": "NO MOON DARK SIDE",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
