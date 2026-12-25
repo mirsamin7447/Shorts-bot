@@ -615,5 +615,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Earth Seasons Distance Myth",
+    "title": "School ne Seasons ke bare mein jhooth bola!",
+    "hook": "SEASONS KA ASLI RAAZ",
+    "lang": "mix",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
