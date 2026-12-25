@@ -593,5 +593,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Liquid Iron Rain on WASP-76b",
+    "title": "Is Planet Par Lohe Ki Baarish Hoti Hai!",
+    "hook": "PLANET PAR LOHE KI BAARISH",
+    "lang": "mix",
+    "voice_role": "female",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
