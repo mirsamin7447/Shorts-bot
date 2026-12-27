@@ -637,5 +637,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Venus Hottest Planet Myth",
+    "title": "Venus Kyun Hai Sabse Garam Planet?",
+    "hook": "MERCURY SABSE GARAM NAHI HAI",
+    "lang": "mix",
+    "voice_role": "female",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
