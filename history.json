@@ -626,5 +626,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "The Asteroid Belt Myth",
+    "title": "School Lied About the Asteroid Belt",
+    "hook": "ASTEROID BELT IS EMPTY",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
