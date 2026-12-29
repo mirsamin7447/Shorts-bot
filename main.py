@@ -26,6 +26,9 @@ NICHE = (
 )
 SERIES_ON = False  # True runs the fictional episode series; False makes factual reels
 CHANNEL = "COSMIC BITES"  # subtle brand pill shown near the top of every video
+YT_CHANNEL_NAME = "cosmicbiteshub"
+IG_CHANNEL_NAME = "cosmicbiteshub"
+FB_CHANNEL_NAME = "cosmic bites"
 MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"]  # tried in order
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FORMATS = [  # rotated on every daily run so the feed stays fresh
@@ -51,8 +54,10 @@ GENERAL_HASHTAGS_MIX = ["spacefacts", "hindifacts", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
 VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit.
 MAX_BYTES = 4_700_000  # Make.com's free plan accepts files up to 5 MB
-MAX_DURATION = 28.5  # strict safety cap so every finished Reel/Short stays under 30 seconds
-HOOK_CARD_SECS = 1.6  # unique cover headline shown on frame 0 through 1.6s of scene 0
+MAX_DURATION = 22.0  # tighter cap = sharper bitrate under 4.7 MB & better loop rate
+HOOK_CARD_SECS = 1.6  # kept for legacy mode when MINIMAL_STYLE=False
+MINIMAL_STYLE = True  # clean full-bleed visuals + sleek captions (no heavy box/progress bar)
+USE_NASA_VISUALS = True  # free NASA/JWST/Hubble imagery (no login, no API key)
 
 # Brand palette matching the Cosmic Bites planet-bite logo
 ACCENT_CYAN = "0x38BDF8"
@@ -432,6 +437,45 @@ def duration(path: Path) -> float:
 
 
 _used_clips: set = set()
+_used_nasa: set = set()
+
+
+def get_nasa_image(query: str, dest: Path) -> bool:
+    """Fetch a high-res public-domain space image from NASA (free, no login, no API key)."""
+    try:
+        r = requests.get(
+            "https://images-api.nasa.gov/search",
+            params={"q": query, "media_type": "image", "page_size": 20},
+            headers={"User-Agent": "cosmic-bites-bot"},
+            timeout=25,
+        )
+        r.raise_for_status()
+        items = r.json().get("collection", {}).get("items", [])
+    except Exception as e:
+        print(f"NASA search failed for {query!r}: {e}")
+        return False
+
+    random.shuffle(items)
+    for item in items:
+        data = (item.get("data") or [{}])[0]
+        nid = data.get("nasa_id")
+        links = item.get("links") or []
+        if not nid or nid in _used_nasa or not links:
+            continue
+        href = links[0].get("href", "")
+        if not href:
+            continue
+        for variant in ("~large.jpg", "~medium.jpg", "~small.jpg"):
+            url = re.sub(r"~(thumb|small|medium|large)\.jpg$", variant, href)
+            try:
+                img_r = requests.get(url, headers={"User-Agent": "cosmic-bites-bot"}, timeout=30)
+                if img_r.ok and len(img_r.content) > 25_000:
+                    dest.write_bytes(img_r.content)
+                    _used_nasa.add(nid)
+                    return True
+            except Exception:
+                continue
+    return False
 
 
 def _pick_video_variant(hit: dict):
@@ -530,12 +574,14 @@ def _chunk_color(chunk: str, hook_words: set) -> str:
 
 
 def caption_filters(i: int, text: str, length: float, hook: str = "", min_start: float = 0.0) -> str:
-    """Bold kinetic captions: 2-3 uppercase words at a time in the clean lower-middle safe zone.
+    """Sleek minimalist captions: 2-4 words at a time in the clean lower third with soft shadow.
     Numbers glow solar gold, key topic/impact words glow electric cyan."""
-    words = text.upper().split()
+    words = text.upper().split() if not MINIMAL_STYLE else text.split()
     chunks, cur = [], []
+    max_words = 3 if not MINIMAL_STYLE else 4
+    max_chars = 15 if not MINIMAL_STYLE else 24
     for w in words:
-        if cur and (len(cur) >= 3 or len(" ".join(cur + [w])) > 15):
+        if cur and (len(cur) >= max_words or len(" ".join(cur + [w])) > max_chars):
             chunks.append(" ".join(cur))
             cur = []
         cur.append(w)
@@ -555,14 +601,22 @@ def caption_filters(i: int, text: str, length: float, hook: str = "", min_start:
             continue
         f = WORK / f"cap{i}_{k}.txt"
         f.write_text(chunk, encoding="utf-8")
-        color = _chunk_color(chunk, hook_words)
-        parts.append(
-            f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize={VIDEO_W // 12}:"
-            f"fontcolor={color}:borderw=5:bordercolor=black:shadowx=3:shadowy=3:"
-            f"shadowcolor=black@0.8:box=1:boxcolor={CARD_NAVY}@0.48:boxborderw=10:"
-            f"x=(w-text_w)/2:y=h*0.60:"
-            f"enable='between(t,{vis_start:.2f},{end:.2f})'"
-        )
+        color = _chunk_color(chunk.upper(), hook_words)
+        if MINIMAL_STYLE:
+            parts.append(
+                f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize=42:"
+                f"fontcolor={color}:shadowx=2:shadowy=3:shadowcolor=black@0.88:"
+                f"x=(w-text_w)/2:y=h*0.76:"
+                f"enable='between(t,{vis_start:.2f},{end:.2f})'"
+            )
+        else:
+            parts.append(
+                f"drawtext=fontfile={FONT}:textfile={f}:expansion=none:fontsize={VIDEO_W // 12}:"
+                f"fontcolor={color}:borderw=5:bordercolor=black:shadowx=3:shadowy=3:"
+                f"shadowcolor=black@0.8:box=1:boxcolor={CARD_NAVY}@0.48:boxborderw=10:"
+                f"x=(w-text_w)/2:y=h*0.60:"
+                f"enable='between(t,{vis_start:.2f},{end:.2f})'"
+            )
     return ",".join(parts)
 
 
@@ -579,7 +633,7 @@ def _motion_params(i: int):
 
 def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
                  hook: str, label: str, lang: str = "en") -> Path:
-    audio, clip, out = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
+    audio, img, clip, out = WORK / f"a{i}.mp3", WORK / f"i{i}.jpg", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
 
     speaker = scene.get("speaker", "narrator")
     spoken = (scene.get("tts_text") or scene["text"]).strip()
@@ -591,24 +645,17 @@ def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
         scene["visual"],
         scene.get("visual_alt") or scene["visual"].split()[-1],
         scene["visual"].split()[-1],
-        "deep space stars",
-        "earth from space",
+        "james webb nebula",
+        "deep space galaxy",
     ]
-    if not any(get_clip(q, clip, length) for q in queries):
-        raise RuntimeError(f"No footage found for scene {i}")
+    use_img = USE_NASA_VISUALS and any(get_nasa_image(q, img) for q in queries)
+    if not use_img:
+        if not os.environ.get("PIXABAY_API_KEY") or not any(get_clip(q, clip, length) for q in queries):
+            raise RuntimeError(f"No NASA image or Pixabay footage found for scene {i}")
 
-    start = random.uniform(0, max(0.0, duration(clip) - length))
-    ax, bx, ay, by = _motion_params(i)
     mark = WORK / "mark.txt"
     mark.write_text(CHANNEL, encoding="utf-8")
 
-    # Stepped scene progress bar inside safe top zone (width is fixed per scene — crash-safe)
-    track_x = 90
-    track_w = VIDEO_W - track_x * 2
-    fill_w = max(int(track_w * (i + 1) / max(total_scenes, 1)), 18)
-
-    scale_w = int(VIDEO_W * 1.20)
-    scale_h = int(VIDEO_H * 1.20)
     overlays = []
     if i == 0:
         overlays.append(hook_card_filters(hook, label, length))
@@ -618,33 +665,72 @@ def render_scene(i: int, total_scenes: int, scene: dict, cast: dict,
     if caps:
         overlays.append(caps)
 
-    vf = (
-        f"scale=w={scale_w}:h={scale_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={VIDEO_W}:{VIDEO_H}:"
-        f"x='(iw-ow)*({ax}+({bx}-{ax})*min(t/{length:.2f},1))':"
-        f"y='(ih-oh)*({ay}+({by}-{ay})*min(t/{length:.2f},1))',"
-        "eq=contrast=1.18:saturation=1.18:gamma=0.96:brightness=-0.02,"
-        "unsharp=5:5:0.85:5:5:0.0,"
-        "colorbalance=rs=-0.02:gs=0.00:bs=0.06:rh=0.02:bh=-0.02,"
-        "vignette=angle=PI/3.6,setsar=1,fps=30,"
-        # Subtle brand pill near top safe zone
-        f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize=22:"
-        f"fontcolor=white@0.85:box=1:boxcolor={CARD_NAVY}@0.50:boxborderw=8:"
-        "x=(w-text_w)/2:y=86,"
-        # Sleek cyan progress bar under brand pill
-        f"drawbox=x={track_x}:y=128:w={track_w}:h=4:color=white@0.20:t=fill,"
-        f"drawbox=x={track_x}:y=128:w={fill_w}:h=4:color={ACCENT_CYAN}@0.95:t=fill"
-    )
-    if overlays:
-        vf += "," + ",".join(overlays)
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}",
-         "-i", str(clip), "-i", str(audio), "-t", f"{length:.2f}", "-vf", vf,
-         "-af", "apad", "-map", "0:v", "-map", "1:a", "-r", "30", "-c:v", "libx264",
-         "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)],
-        check=True,
-    )
+    if MINIMAL_STYLE:
+        chrome = (
+            f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize=18:"
+            "fontcolor=white@0.55:shadowx=1:shadowy=1:shadowcolor=black@0.7:"
+            "x=(w-text_w)/2:y=56"
+        )
+    else:
+        track_x = 90
+        track_w = VIDEO_W - track_x * 2
+        fill_w = max(int(track_w * (i + 1) / max(total_scenes, 1)), 18)
+        chrome = (
+            f"drawtext=fontfile={FONT}:textfile={mark}:expansion=none:fontsize=22:"
+            f"fontcolor=white@0.85:box=1:boxcolor={CARD_NAVY}@0.50:boxborderw=8:"
+            "x=(w-text_w)/2:y=86,"
+            f"drawbox=x={track_x}:y=128:w={track_w}:h=4:color=white@0.20:t=fill,"
+            f"drawbox=x={track_x}:y=128:w={fill_w}:h=4:color={ACCENT_CYAN}@0.95:t=fill"
+        )
+
+    frames = max(int(length * 30), 15)
+    if use_img:
+        # Smooth alternating Ken Burns push-in / pull-out on high-res NASA imagery
+        z_expr = "min(zoom+0.0009,1.16)" if i % 2 == 0 else "if(eq(on,1),1.16,max(zoom-0.0009,1.0))"
+        vf = (
+            f"scale=w={int(VIDEO_W * 1.3)}:h={int(VIDEO_H * 1.3)}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={int(VIDEO_W * 1.3)}:{int(VIDEO_H * 1.3)},"
+            f"zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={VIDEO_W}x{VIDEO_H}:fps=30,"
+            "eq=contrast=1.16:saturation=1.14:gamma=0.96,"
+            "unsharp=5:5:0.75:5:5:0.0,"
+            "vignette=angle=PI/3.5,setsar=1,"
+            f"{chrome}"
+        )
+        if overlays:
+            vf += "," + ",".join(overlays)
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(img), "-i", str(audio),
+             "-t", f"{length:.2f}", "-vf", vf, "-af", "apad", "-map", "0:v", "-map", "1:a",
+             "-r", "30", "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)],
+            check=True,
+        )
+    else:
+        start = random.uniform(0, max(0.0, duration(clip) - length))
+        ax, bx, ay, by = _motion_params(i)
+        scale_w = int(VIDEO_W * 1.20)
+        scale_h = int(VIDEO_H * 1.20)
+        vf = (
+            f"scale=w={scale_w}:h={scale_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={VIDEO_W}:{VIDEO_H}:"
+            f"x='(iw-ow)*({ax}+({bx}-{ax})*min(t/{length:.2f},1))':"
+            f"y='(ih-oh)*({ay}+({by}-{ay})*min(t/{length:.2f},1))',"
+            "eq=contrast=1.18:saturation=1.18:gamma=0.96:brightness=-0.02,"
+            "unsharp=5:5:0.85:5:5:0.0,"
+            "colorbalance=rs=-0.02:gs=0.00:bs=0.06:rh=0.02:bh=-0.02,"
+            "vignette=angle=PI/3.6,setsar=1,fps=30,"
+            f"{chrome}"
+        )
+        if overlays:
+            vf += "," + ",".join(overlays)
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}",
+             "-i", str(clip), "-i", str(audio), "-t", f"{length:.2f}", "-vf", vf,
+             "-af", "apad", "-map", "0:v", "-map", "1:a", "-r", "30", "-c:v", "libx264",
+             "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-ar", "44100", "-ac", "2", str(out)],
+            check=True,
+        )
     return out
 
 
@@ -771,26 +857,33 @@ def main() -> None:
     social_hashtags = build_hashtags(script, lang=lang, final_tag="#Reels")
     clean_desc = _clean_markdown(script.get("description", ""))
     question = _clean_markdown(script.get("question", ""))
-    ending = (
-        "Roz 1 naya space aur Earth fact ke liye follow karein."
-        if lang == "mix"
-        else "Follow for 1 mind-bending space & Earth fact daily."
-    )
+    def _ending(ch_name: str) -> str:
+        return (
+            f"Roz 1 naya space aur Earth fact ke liye {ch_name} ko follow karein."
+            if lang == "mix"
+            else f"Follow {ch_name} for 1 mind-bending space & Earth fact daily."
+        )
 
     yt_desc_lines = [clean_desc]
     if question:
         yt_desc_lines.append(question)
-    yt_desc_lines.append(ending)
+    yt_desc_lines.append(_ending(YT_CHANNEL_NAME))
     yt_desc_lines.append(" ".join(yt_hashtags))
     description_body = "\n\n".join(yt_desc_lines) + "\n"
 
-    social_desc_lines = [clean_desc]
+    fb_desc_lines = [clean_desc]
     if question:
-        social_desc_lines.append(question)
-    social_desc_lines.append(ending)
-    social_desc_lines.append(" ".join(social_hashtags))
-    fb_description = "\n\n".join(social_desc_lines) + "\n"
-    ig_caption = f"{raw_title}\n\n{fb_description}"
+        fb_desc_lines.append(question)
+    fb_desc_lines.append(_ending(FB_CHANNEL_NAME))
+    fb_desc_lines.append(" ".join(social_hashtags))
+    fb_description = "\n\n".join(fb_desc_lines) + "\n"
+
+    ig_desc_lines = [clean_desc]
+    if question:
+        ig_desc_lines.append(question)
+    ig_desc_lines.append(_ending(IG_CHANNEL_NAME))
+    ig_desc_lines.append(" ".join(social_hashtags))
+    ig_caption = f"{raw_title}\n\n" + "\n\n".join(ig_desc_lines) + "\n"
 
     raw_tags = [str(t).strip() for t in script.get("tags", []) if str(t).strip()]
     clean_tags = list(dict.fromkeys(raw_tags + [h.lstrip("#") for h in yt_hashtags]))[:15]
@@ -810,6 +903,9 @@ def main() -> None:
                 "ig_caption": ig_caption,
                 "fb_title": raw_title,
                 "fb_description": fb_description,
+                "yt_channel": YT_CHANNEL_NAME,
+                "ig_channel": IG_CHANNEL_NAME,
+                "fb_channel": FB_CHANNEL_NAME,
                 "tags": clean_tags,
                 "lang": lang,
                 "contains_synthetic_media": True,
