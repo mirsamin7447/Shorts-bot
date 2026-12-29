@@ -648,5 +648,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "The North Star Brightness Myth",
+    "title": "The North Star Myth School Got Wrong",
+    "hook": "THE NORTH STAR MYTH",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
