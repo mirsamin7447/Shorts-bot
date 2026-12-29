@@ -38,6 +38,16 @@ FORMATS = [  # rotated on every daily run so the feed stays fresh
     "extreme cosmic weather or bizarre physics (like diamond rain, supersonic winds, or time dilation)",
     "a crisp head-to-head comparison between Earth and another planet or moon",
     "a surprising, little-known fact about Earth seen from space",
+    "a mind-bending fact about time, gravity, or the speed of light that feels like sci-fi",
+    "a newly discovered exoplanet, black hole, or deep-space object observed by NASA or James Webb",
+    "how your body, voice, or everyday objects would behave in space or on another planet",
+    "a shocking 'how long would it take' travel fact about reaching another planet, star, or galaxy",
+    "an incredible real space mission record or discovery by NASA, ISRO, or Voyager",
+    "a hidden illusion in space or the sky (color, sound, shadows, or sunrise/sunset tricks)",
+    "a crazy cosmic number or distance explained so simply anyone can picture it",
+    "a dramatic cosmic event from the past or billions of years in the future",
+    "a bizarre moon in our solar system (like Europa, Titan, Enceladus, or Io) stranger than any planet",
+    "a surprising connection between your body or everyday life on Earth and ancient stars or cosmic dust",
 ]
 # Language mode:
 #   "alternate" = rotates between English ("en") and Urdu+Hindi+English mix ("mix") automatically
