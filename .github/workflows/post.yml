@@ -1,10 +1,11 @@
+# Save this file in your repo at: .github/workflows/post.yml
 name: make-short
 
 on:
   schedule:
     - cron: "30 2 */2 * *"   # 8:00 am IST (every 2 days)
     - cron: "0 14 */2 * *"   # 7:30 pm IST (every 2 days)
-  workflow_dispatch:
+  workflow_dispatch:        # lets you press "Run workflow" to test
     inputs:
       script_file:
         description: "Optional script file in the repo, e.g. earth_facts.json (leave empty for auto)"
@@ -66,7 +67,7 @@ jobs:
           git add history.json
           git diff --cached --quiet || (git commit -m "update history" && git pull --rebase origin main && git push)
 
-      - name: Tell Make.com to upload
+      - name: Tell Make.com to upload (Instagram / Facebook / YouTube)
         env:
           HOOK: ${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
