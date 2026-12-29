@@ -64,7 +64,7 @@ GENERAL_HASHTAGS_MIX = ["spacefacts", "hindifacts", "astronomy"]
 MAX_HASHTAGS = 5  # #Shorts counts toward this limit
 VIDEO_W, VIDEO_H = 720, 1280  # 720x1280 keeps files under Make.com's 5 MB limit.
 MAX_BYTES = 4_700_000  # Make.com's free plan accepts files up to 5 MB
-MAX_DURATION = 22.0  # tighter cap = sharper bitrate under 4.7 MB & better loop rate
+MAX_DURATION = 28.5  # strict safety cap under 30s without rushing the voiceover
 HOOK_CARD_SECS = 1.6  # kept for legacy mode when MINIMAL_STYLE=False
 MINIMAL_STYLE = True  # clean full-bleed visuals + sleek captions (no heavy box/progress bar)
 USE_NASA_VISUALS = True  # free NASA/JWST/Hubble imagery (no login, no API key)
@@ -840,10 +840,15 @@ def main() -> None:
         lang = pick_lang(history)
         script = generate_script(history, lang=lang)
     role = pick_voice_role(lang, history)
-    if not SERIES_ON:  # factual reels: one narrator per video, rotating male & female for mix
-        for s in script["scenes"]:
-            s["speaker"] = role
-        print(f"Language mode: {lang} | Narrator role: {role}")
+    if not SERIES_ON:  # mix male & female character voices naturally across scenes for engaging storytelling
+        voice_roles = ["narrator", "female"] if role == "narrator" else ["female", "narrator"]
+        for idx, s in enumerate(script["scenes"]):
+            # Opening hook & closing payoff use lead voice; middle scenes alternate male/female naturally
+            if idx == 0 or idx == len(script["scenes"]) - 1:
+                s["speaker"] = voice_roles[0]
+            else:
+                s["speaker"] = voice_roles[idx % 2]
+        print(f"Language mode: {lang} | Lead voice: {role} | Mixed male/female cast")
     print("Topic:", script["topic"])
     print("Hook:", script["hook"])
 
