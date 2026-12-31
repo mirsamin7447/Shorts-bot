@@ -670,5 +670,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "The Volcanoes of Io",
+    "title": "Io Is A Hellscape",
+    "hook": "IO IS VOLCANIC HELL",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
