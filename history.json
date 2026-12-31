@@ -681,5 +681,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Cosmic Iron in Blood",
+    "title": "Khoon Ka Cosmic Raaz",
+    "hook": "KHOON MEIN STARDUST",
+    "lang": "mix",
+    "voice_role": "female",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
