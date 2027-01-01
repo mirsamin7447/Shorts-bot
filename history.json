@@ -692,5 +692,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Parker Solar Probe Record",
+    "title": "The Spacecraft Touching The Sun",
+    "hook": "WE ARE TOUCHING THE SUN",
+    "lang": "en",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
