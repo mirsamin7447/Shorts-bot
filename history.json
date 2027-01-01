@@ -703,5 +703,16 @@
       "narrator": "Charon",
       "female": "Zephyr"
     }
+  },
+  {
+    "topic": "Pale Blue Dot Voyager Record",
+    "title": "6 Billion KM Door Se Earth Kaisi Dikhati Hai?",
+    "hook": "EARTH AT 6 BILLION KM",
+    "lang": "mix",
+    "voice_role": "narrator",
+    "cast": {
+      "narrator": "Charon",
+      "female": "Zephyr"
+    }
   }
 ]
